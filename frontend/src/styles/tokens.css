@@ -1,0 +1,162 @@
+/* ==========================================================================
+   SMARTSHOP AI — CYBER NEON OLED DESIGN SYSTEM TOKENS
+   Primary: Cyber Neon OLED Dark (#050508 / #0D1017 / #131722)
+   Accents: Quantum Violet (#8B5CF6), Electric Cyan (#06B6D4), Emerald (#10B981)
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* Layout Metrics */
+  --nav-height: 4rem;
+  --container-max: 80rem;
+  --rail-width: 4.5rem;
+  --drawer-width: 17.5rem;
+
+  /* Cyber Neon OLED Dark Surfaces (Default) */
+  --bg-canvas: #050508;
+  --bg-surface: #0d1017;
+  --bg-elevated: #131722;
+  --bg-hover: #191f2e;
+  --bg-active: #22293d;
+  --bg-glass: rgba(5, 5, 8, 0.85);
+  --bg-obsidian-space: #050508;
+  --bg-obsidian-elevated: #0d1017;
+
+  /* Translucent Glass */
+  --glass-surface: rgba(13, 16, 23, 0.86);
+  --glass-elevated: rgba(19, 23, 34, 0.92);
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --glass-blur: blur(16px);
+
+  /* Brand & Semantic Accents */
+  --color-violet: #8b5cf6;
+  --color-violet-bright: #a78bfa;
+  --color-violet-dim: rgba(139, 92, 246, 0.14);
+  --border-violet: rgba(139, 92, 246, 0.35);
+  --glow-violet: 0 0 24px rgba(139, 92, 246, 0.22);
+
+  --color-cyan: #06b6d4;
+  --color-cyan-bright: #22d3ee;
+  --color-cyan-dim: rgba(6, 182, 212, 0.14);
+  --border-cyan: rgba(6, 182, 212, 0.35);
+  --glow-cyan: 0 0 24px rgba(6, 182, 212, 0.22);
+
+  --color-emerald: #10b981;
+  --color-emerald-light: rgba(16, 185, 129, 0.14);
+  --color-emerald-border: rgba(16, 185, 129, 0.35);
+  --color-emerald-glow: rgba(16, 185, 129, 0.22);
+
+  /* Legacy Alias Tokens mapped to Emerald / Cyber Palette */
+  --color-mint: #10b981;
+  --color-mint-bright: #34d399;
+  --color-mint-dim: rgba(16, 185, 129, 0.14);
+  --border-mint: rgba(16, 185, 129, 0.35);
+  --glow-mint: 0 0 22px rgba(16, 185, 129, 0.2);
+
+  --color-indigo: #8b5cf6;
+  --color-indigo-light: rgba(139, 92, 246, 0.14);
+  --color-indigo-border: rgba(139, 92, 246, 0.35);
+  --color-indigo-glow: rgba(139, 92, 246, 0.24);
+
+  --color-amber: #f59e0b;
+  --color-amber-light: rgba(245, 158, 11, 0.14);
+  --color-amber-dim: rgba(245, 158, 11, 0.14);
+  --color-amber-border: rgba(245, 158, 11, 0.35);
+  --border-amber: rgba(245, 158, 11, 0.35);
+  --glow-amber: 0 0 20px rgba(245, 158, 11, 0.18);
+
+  --color-danger: #fb7185;
+  --color-danger-light: rgba(251, 113, 133, 0.14);
+  --color-danger-dim: rgba(251, 113, 133, 0.14);
+
+  /* Typography */
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-dim: #64748b;
+  --text-inverse: #050508;
+  --text-on-neon: #04130d;
+
+  /* Subtle OLED Borders */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-medium: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.22);
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.5);
+  --shadow-card: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-float: 0 20px 34px -10px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-spatial: 0 16px 40px -12px rgba(0, 0, 0, 0.7);
+  --shadow-glow-indigo: 0 0 24px rgba(139, 92, 246, 0.25);
+  --shadow-glow-emerald: 0 0 22px rgba(16, 185, 129, 0.22);
+
+  /* Fonts */
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-display: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+
+  /* Radii */
+  --radius-xs: 0.375rem;
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.25rem;
+  --radius-2xl: 1.5rem;
+  --radius-pill: 9999px;
+}
+
+/* Optional Light Theme Override */
+html:not(.dark) {
+  color-scheme: light;
+
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --bg-hover: #e2e8f0;
+  --bg-active: #cbd5e1;
+  --bg-glass: rgba(255, 255, 255, 0.9);
+  --bg-obsidian-space: #f8fafc;
+  --bg-obsidian-elevated: #ffffff;
+
+  --glass-surface: rgba(255, 255, 255, 0.88);
+  --glass-elevated: rgba(248, 250, 252, 0.95);
+  --glass-border: rgba(15, 23, 42, 0.08);
+
+  --color-emerald: #059669;
+  --color-mint: #059669;
+  --color-mint-bright: #047857;
+  --color-mint-dim: rgba(5, 150, 105, 0.1);
+  --border-mint: rgba(5, 150, 105, 0.3);
+
+  --color-cyan: #0891b2;
+  --color-cyan-dim: rgba(8, 145, 178, 0.1);
+  --border-cyan: rgba(8, 145, 178, 0.3);
+
+  --color-violet: #7c3aed;
+  --color-violet-bright: #6d28d9;
+  --color-violet-dim: rgba(124, 58, 237, 0.1);
+  --border-violet: rgba(124, 58, 237, 0.3);
+
+  --color-amber: #d97706;
+  --color-amber-dim: rgba(217, 119, 6, 0.12);
+  --border-amber: rgba(217, 119, 6, 0.3);
+
+  --color-danger: #e11d48;
+  --color-danger-dim: rgba(225, 29, 72, 0.1);
+
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --text-dim: #94a3b8;
+  --text-inverse: #ffffff;
+  --text-on-neon: #ffffff;
+
+  --border-subtle: #e2e8f0;
+  --border-medium: #cbd5e1;
+  --border-strong: #94a3b8;
+
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-card: 0 4px 12px rgba(15, 23, 42, 0.06);
+  --shadow-float: 0 20px 25px -5px rgba(15, 23, 42, 0.1);
+}

@@ -1,0 +1,58 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+*.log
+
+# Node.js
+node_modules/
+dist/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Vercel
+.vercel/
+
+# Database files
+*.dump
+*.backup
+
+# Temporary files
+temp_*
+test_*
+~$*
+*.tmp
+
+# IDE
+.vscode/
+.idea/
+
+# Academic report files
+*.docx
+*.pdf
+*.pptx
+
+# Screenshots and archives
+screenshots/
+SMARTSHOP_AI_CHAPTER_5_SCREENSHOTS/
+SMARTSHOP_AI_CHAPTER_5_SCREENSHOTS.zip
+
+# Report generation scripts
+apply_page_map.py
+capture_all_screenshots.py
+export_pdf*.ps1
+generate_final_report.py
+get_pages.*
+inspect_*.py
+inspect_*.ps1
+report_*.py
+resolve_and_export.ps1
+resolved_pages.json
+scan_pages.ps1
+run_servers.py
+user_prompt_10.txt

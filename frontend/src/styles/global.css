@@ -1,0 +1,502 @@
+@layer reset, theme, base, components, utilities;
+
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-obsidian-space: #05050a;
+  --color-obsidian-elevated: #080914;
+  --color-obsidian-surface: #0a0c18;
+  --color-obsidian-deep: #030307;
+  --color-quantum-violet: #8b5cf6;
+  --color-quantum-bright: #a78bfa;
+  --color-neural-cyan: #22d3ee;
+  --color-neural-bright: #67e8f9;
+  --color-plasma-emerald: #34d399;
+  --color-solar-amber: #fbbf24;
+  --color-coral-rose: #f43f5e;
+
+  --font-display: 'Plus Jakarta Sans', 'Outfit', sans-serif;
+  --font-sans: 'Inter', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+
+  --shadow-neural: 0 0 24px rgba(139, 92, 246, 0.22);
+  --shadow-neural-cyan: 0 0 24px rgba(34, 211, 238, 0.22);
+  --shadow-quantum-violet: 0 0 28px rgba(139, 92, 246, 0.32);
+}
+
+@layer reset {
+  html {
+    box-sizing: border-box;
+    -webkit-text-size-adjust: 100%;
+    color-scheme: dark;
+  }
+
+  body, h1, h2, h3, h4, h5, h6, p, ul, ol, figure, blockquote {
+    margin: 0;
+  }
+
+  ul, ol {
+    padding-inline-start: 0;
+    list-style: none;
+  }
+
+  img, svg, video, canvas {
+    display: block;
+    max-inline-size: 100%;
+  }
+
+  button, input, select, textarea {
+    font: inherit;
+    color: inherit;
+    box-sizing: border-box;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+}
+
+@layer base {
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.5;
+    min-block-size: 100dvb;
+    overflow-x: clip;
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  html.dark body {
+    background-color: #050508;
+    background-image:
+      radial-gradient(circle 820px at 50% -140px, rgba(139, 92, 246, 0.11), transparent 70%),
+      radial-gradient(circle 680px at 85% 20%, rgba(6, 182, 212, 0.08), transparent 65%);
+    background-attachment: fixed;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+
+  h1 {
+    font-size: clamp(2rem, 1.4rem + 2.5vw, 3.6rem);
+    font-weight: 700;
+  }
+
+  h2 {
+    font-size: clamp(1.4rem, 1.15rem + 1vw, 2.15rem);
+    font-weight: 700;
+  }
+
+  h3 {
+    font-size: clamp(1.15rem, 1.05rem + 0.4vw, 1.4rem);
+    font-weight: 600;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  :where(a:any-link, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid #06b6d4;
+    outline-offset: 2px;
+  }
+
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: rgba(3, 3, 7, 0.85);
+    backdrop-filter: blur(16px);
+  }
+}
+
+/* ==========================================================================
+   FUTURISTIC AI NEXUS UTILITIES & ATMOSPHERIC EFFECTS
+   ========================================================================== */
+
+.bg-obsidian-space {
+  background-color: var(--bg-obsidian-space);
+}
+
+.bg-obsidian-elevated {
+  background-color: var(--bg-obsidian-elevated);
+}
+
+.bg-neural-mesh {
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(139, 92, 246, 0.18) 0%, transparent 50%),
+    radial-gradient(circle at 80% 80%, rgba(34, 211, 238, 0.15) 0%, transparent 50%),
+    linear-gradient(180deg, rgba(8, 9, 20, 0.94) 0%, rgba(5, 5, 10, 0.98) 100%);
+}
+
+.bg-quantum-glow {
+  background: radial-gradient(circle at center, rgba(139, 92, 246, 0.22) 0%, rgba(34, 211, 238, 0.12) 40%, transparent 70%);
+}
+
+.shadow-neural {
+  box-shadow: 0 0 24px rgba(139, 92, 246, 0.22);
+}
+
+.shadow-neural-cyan {
+  box-shadow: 0 0 24px rgba(34, 211, 238, 0.22);
+}
+
+.shadow-quantum-violet {
+  box-shadow: 0 0 32px rgba(139, 92, 246, 0.32);
+}
+
+/* Glassmorphic Obsidian Surfaces */
+.glass-panel {
+  background: var(--glass-surface);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+}
+
+.glass-panel-elevated {
+  background: var(--glass-elevated);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-spatial);
+}
+
+.glass-panel-active {
+  background: rgba(22, 26, 48, 0.85);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--border-violet);
+  box-shadow: var(--glow-violet);
+}
+
+/* Reusable Neural Gradient Border */
+.neural-border {
+  position: relative;
+  border-radius: var(--radius-xl);
+}
+
+.neural-border::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.6) 0%, rgba(34, 211, 238, 0.6) 100%);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* Gradient Border Beam Animation */
+.gradient-beam-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+}
+
+.gradient-beam-card::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  padding: 2px;
+  background: conic-gradient(
+    from 0deg at 50% 50%,
+    transparent 0deg,
+    #8b5cf6 60deg,
+    #22d3ee 120deg,
+    transparent 180deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: rotateBeam 4.5s linear infinite;
+}
+
+@keyframes rotateBeam {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Neural Scanning & Pulsing Animations */
+@keyframes neuralPulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.8;
+    transform: scale(1.05);
+  }
+}
+
+.animate-neural-pulse {
+  animation: neuralPulse 3s ease-in-out infinite;
+}
+
+@keyframes neuralScan {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+}
+
+.animate-neural-scan {
+  animation: neuralScan 2.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes neuralShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.animate-neural-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.03) 25%,
+    rgba(139, 92, 246, 0.12) 37%,
+    rgba(34, 211, 238, 0.12) 63%,
+    rgba(255, 255, 255, 0.03) 75%
+  );
+  background-size: 200% 100%;
+  animation: neuralShimmer 2.2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes quantumOrbRotate {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.04);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+.animate-quantum-orb {
+  animation: quantumOrbRotate 12s linear infinite;
+}
+
+/* Typography & Layout Utility Helpers */
+.container {
+  inline-size: min(100% - 2rem, var(--container-max));
+  margin-inline: auto;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.text-muted {
+  color: var(--text-secondary);
+}
+
+.text-dim {
+  color: var(--text-muted);
+}
+
+.text-violet {
+  color: var(--color-violet-bright);
+}
+
+.text-cyan {
+  color: var(--color-cyan);
+}
+
+.text-emerald {
+  color: var(--color-emerald);
+}
+
+.text-mint {
+  color: var(--color-emerald);
+}
+
+.text-amber {
+  color: var(--color-amber);
+}
+
+.text-danger {
+  color: var(--color-danger);
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.fade-in-up {
+  animation: fadeInUp 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes orbBreath {
+  0%, 100% {
+    transform: scale(0.96);
+    filter: drop-shadow(0 0 35px rgba(99, 102, 241, 0.45)) drop-shadow(0 0 70px rgba(16, 185, 129, 0.25));
+  }
+  50% {
+    transform: scale(1.08);
+    filter: drop-shadow(0 0 55px rgba(99, 102, 241, 0.65)) drop-shadow(0 0 95px rgba(16, 185, 129, 0.45));
+  }
+}
+
+@keyframes orbRotate {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes waveBar {
+  0%, 100% { height: 12px; }
+  50% { height: 48px; }
+}
+
+.animate-orb-breath {
+  animation: orbBreath 4.5s ease-in-out infinite;
+}
+
+.animate-orb-spin {
+  animation: orbRotate 18s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ==========================================================================
+   SMARTSHOP AI COPILOT — CYBER NEON OLED STYLES
+   ========================================================================== */
+
+.copilot-oled-surface {
+  color-scheme: dark;
+  accent-color: #06b6d4;
+  --copilot-scroll-track: #050508;
+  --copilot-scroll-thumb: #262d40;
+  scrollbar-color: var(--copilot-scroll-thumb) var(--copilot-scroll-track);
+}
+
+.copilot-oled-surface * {
+  scrollbar-color: var(--copilot-scroll-thumb) var(--copilot-scroll-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .copilot-oled-surface ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .copilot-oled-surface ::-webkit-scrollbar-track {
+    background: var(--copilot-scroll-track);
+  }
+
+  .copilot-oled-surface ::-webkit-scrollbar-thumb {
+    background: var(--copilot-scroll-thumb);
+    border-radius: 9999px;
+  }
+}
+
+.copilot-oled-surface ::selection {
+  background: rgba(6, 182, 212, 0.32);
+  color: #f8fafc;
+}
+
+/* Auto-expanding textarea with progressive field-sizing */
+.copilot-textarea {
+  field-sizing: content;
+  width: 100%;
+  height: auto;
+  min-block-size: 1.5lh;
+  max-block-size: 7lh;
+  resize: none;
+  overflow-y: auto;
+}
+
+/* Glowing Cyan-to-Violet border on input focus */
+.copilot-input-shell {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.copilot-input-shell:focus-within {
+  background: linear-gradient(135deg, #06b6d4 0%, #8b5cf6 100%);
+  box-shadow:
+    0 0 24px rgba(6, 182, 212, 0.22),
+    0 0 36px rgba(139, 92, 246, 0.18);
+}
+
+/* Responsive Inline Comparison Table with Horizontal Scroll & Sticky Header */
+.copilot-comparison-wrapper {
+  max-inline-size: 100%;
+  max-block-size: min(520px, 75dvh);
+  overflow-x: auto;
+  overflow-y: auto;
+}
+
+.copilot-comparison-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  min-width: 100%;
+}
+
+.copilot-comparison-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
