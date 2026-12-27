@@ -24,7 +24,7 @@ const PLATFORMS = [
   { id: 'amazon', name: 'Amazon' },
   { id: 'flipkart', name: 'Flipkart' },
   { id: 'croma', name: 'Croma' },
-  { id: 'reliance', name: 'Reliance Digital' },
+  { id: 'reliancedigital', name: 'Reliance Digital' },
   { id: 'vijaysales', name: 'Vijay Sales' },
   { id: 'myntra', name: 'Myntra' },
   { id: 'ajio', name: 'AJIO' },
@@ -170,9 +170,9 @@ export default function ProductsPage() {
     minRating ||
     q;
 
-  // Calculate dynamic price range text
-  const calculatedMinPrice = minPrice ? Number(minPrice).toLocaleString('en-IN') : '1,420';
-  const calculatedMaxPrice = maxPrice ? Number(maxPrice).toLocaleString('en-IN') : '1,65,999';
+  // Dynamic price range label
+  const calculatedMinPrice = minPrice ? `₹${Number(minPrice).toLocaleString('en-IN')}` : 'Any';
+  const calculatedMaxPrice = maxPrice ? `₹${Number(maxPrice).toLocaleString('en-IN')}` : 'Any';
 
   return (
     <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-5">
@@ -278,7 +278,7 @@ export default function ProductsPage() {
               </div>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-zinc-400 font-mono">
-              Range: ₹{calculatedMinPrice} - ₹{calculatedMaxPrice}
+              Range: {calculatedMinPrice} - {calculatedMaxPrice}
             </p>
           </div>
 

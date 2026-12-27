@@ -116,10 +116,10 @@ def list_conversations(
     elif guest_session_id:
         stmt = stmt.where(
             ChatSession.user_id.is_(None),
-            (ChatSession.guest_session_id == guest_session_id) | (ChatSession.guest_session_id.is_(None)),
+            ChatSession.guest_session_id == guest_session_id,
         )
     else:
-        stmt = stmt.where(ChatSession.user_id.is_(None))
+        return []
 
     sessions = list(db.scalars(stmt).unique().all())
     results = []

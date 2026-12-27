@@ -25,9 +25,9 @@
 - **YouTube Data API v3 Integration**: Queries review videos using brand/title/category hints, caches statistics and metadata for `YOUTUBE_CACHE_HOURS`, skips deleted/private entries, handles quota limits safely, and separates creator commentary from verified-purchase store reviews.
 - **Honest Transcript Analysis**: Summarizes captions/transcript text only when authorized text is genuinely obtained; never fabricates summaries from video titles when captions are disabled or unavailable.
 
-## 5. Persistent Wishlist, Price Alerts, Notifications, Offers & Refurbished Hub
+## 5. Persistent Wishlist, Price Alerts, Notifications & Smart Offers Hub
 - **Wishlist (`/wishlist`)**: PostgreSQL-backed wishlist for users & signed guest sessions enriched with current lowest price, historical min/avg, price trend, Smart Shopping Score, compare buttons, and 1-click price tracking.
 - **Price Alerts (`/price-tracker`)**: Track lowest overall price or specific store offers by target price or `%` drop; edit targets, pause/resume, inspect evaluation timestamps & trigger history, and guard against out-of-stock/duplicate false alerts.
 - **Notifications (`/notifications`)**: Paginated, category-filterable, deduplicated notifications across `Price Drop`, `Price Target Reached`, `Wishlist Update`, `Offer Available`, `Product Availability Update`, and `System Notification`.
-- **Smart Offers Hub & Refurbished Discovery (`/offers`)**: 10 offer categories, retailer/event filters, discount/expiry sorting, expired & unverified coupon transparency, external URL scheme sanitization, and refurbished filtering (`Like New`, `Excellent`, `Good`, `Fair`, `Used`) with explicit missing-warranty/return-policy warnings.
+- **Smart Offers Hub (`/offers`)**: 10 offer categories, retailer/event filters, discount/expiry sorting, expired & unverified coupon transparency, and external URL scheme sanitization.
 - **Opt-In Background Scheduler**: Disabled by default (`PRICE_SNAPSHOT_SCHEDULER_ENABLED=false`), supporting lock-protected snapshot, alert evaluation, and offer refresh passes when enabled.

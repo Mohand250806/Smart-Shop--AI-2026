@@ -1,4 +1,4 @@
-"""Product, Store, Price Comparison, Price History, Offer, and Refurbished Pydantic schemas."""
+"""Product, Store, Price Comparison, Price History, and Offer Pydantic schemas."""
 
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -190,32 +190,3 @@ class OfferRefreshResponse(BaseModel):
     offers_created: int = 0
     skipped_duplicates: int = 0
     notice: Optional[str] = None
-
-
-class RefurbishedProductResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    product_id: Optional[int] = None
-    store_id: Optional[int] = None
-    store_name: Optional[str] = None
-    brand: Optional[str] = None
-    category: Optional[str] = None
-    seller_name: Optional[str] = None
-    title: str
-    condition_type: str
-    condition_grade: str
-    condition_details: Optional[str] = None
-    warranty_info: Optional[str] = None
-    return_policy: Optional[str] = None
-    missing_warranty_notice: Optional[str] = None
-    missing_return_policy_notice: Optional[str] = None
-    refurbished_price: float
-    new_reference_price: Optional[float] = None
-    savings_percent: Optional[float] = None
-    currency: str
-    availability: str
-    product_url: str
-    source_provider: str
-    is_reference_seed: bool = False
-    last_verified_at: Optional[datetime] = None

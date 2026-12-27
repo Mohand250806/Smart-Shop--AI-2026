@@ -89,7 +89,7 @@
 
 ---
 
-## 7. Persistent Wishlist, Price Alerts, Notifications, Offers & Refurbished
+## 7. Persistent Wishlist, Price Alerts, Notifications & Offers
 
 ### Wishlist
 - `GET /api/v1/wishlist` — Enriched owner wishlist (`WishlistListResponse` with Smart Score & trend).
@@ -110,10 +110,8 @@
 - `POST /api/v1/notifications/mark-all-read` -> marks all unread items for owner as read.
 - `DELETE /api/v1/notifications/{notification_id}` -> owner-enforced deletion.
 
-### Smart Offers Hub & Refurbished Discovery
+### Smart Offers Hub
 - `GET /api/v1/offers` — Query: `event_name?`, `category?`, `retailer?`, `sort_by (discount_desc|expiring_soon|newest)`, `include_expired (bool=true)` -> `List[OfferResponse]`.
 - `GET /api/v1/offers/categories` -> `List[OfferCategorySummary]` across 10 canonical categories.
 - `POST /api/v1/offers/refresh` (rate-limited) -> Query: `query?` -> refreshes deals safely from external provider.
 - `GET /api/v1/offers/{offer_id}` -> `OfferResponse` (`404` if missing).
-- `GET /api/v1/refurbished` — Query: `product_id?`, `q?`, `condition?`, `category?`, `min_price?`, `max_price?`, `sort_by (price_asc|savings_desc)` -> `List[RefurbishedProductResponse]`.
-- `GET /api/v1/refurbished/{refurbished_id}` -> `RefurbishedProductResponse` (`404` if missing).

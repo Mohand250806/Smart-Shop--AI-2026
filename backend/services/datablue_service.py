@@ -233,8 +233,12 @@ class DataBlueService(BaseProductProvider):
         query: str,
         limit: int = 10,
         category: Optional[str] = None,
-    ) -> List[NormalizedProduct]:
-        """Fetch and parse products from a single DataBlue store endpoint."""
+    ) -> Tuple[List[NormalizedProduct], Optional[str]]:
+        """Fetch and parse products from a single DataBlue store endpoint.
+
+        Returns (products, error_kind) where error_kind is None on success/empty 200,
+        or one of 'insufficient_credits', 'auth_error', 'rate_limited', 'http_error', 'network_error'.
+        """
         pincode = getattr(self.settings, "datablue_default_pincode", "560001")
 
         # Prepare official payload matching DataBlue specifications
@@ -253,21 +257,26 @@ class DataBlueService(BaseProductProvider):
             res_json = self._post(endpoint, payload)
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code
+            if code == 402:
+                logger.warning("DataBlue %s insufficient credits (HTTP 402)", store_name)
+                return [], "insufficient_credits"
             if code in (401, 403):
                 logger.warning("DataBlue %s authentication failed (HTTP %s)", store_name, code)
-            elif code == 429:
+                return [], "auth_error"
+            if code == 429:
                 logger.warning("DataBlue rate limit reached for %s (HTTP 429)", store_name)
-            elif code == 404:
+                return [], "rate_limited"
+            if code == 404:
                 logger.info("DataBlue endpoint %s returned 404. Handled gracefully.", endpoint)
-            else:
-                logger.warning("DataBlue %s HTTP error %s: %s", store_name, code, exc)
-            return []
+                return [], "http_error"
+            logger.warning("DataBlue %s HTTP error %s", store_name, code)
+            return [], "http_error"
         except (httpx.TimeoutException, httpx.RequestError) as exc:
             logger.warning("DataBlue %s network/timeout error: %s", store_name, type(exc).__name__)
-            return []
+            return [], "network_error"
         except Exception as exc:
-            logger.warning("DataBlue %s unexpected error: %s", store_name, exc)
-            return []
+            logger.warning("DataBlue %s unexpected error: %s", store_name, type(exc).__name__)
+            return [], "http_error"
 
         # Extract items list from DataBlue response structure
         # Official response may contain "products": [...], or "data": [...], or "items": [...]
@@ -422,7 +431,7 @@ class DataBlueService(BaseProductProvider):
                 )
             )
 
-        return parsed_products
+        return parsed_products, None
 
     def _determine_target_stores(self, query: str, category: Optional[str] = None) -> List[str]:
         """
@@ -510,6 +519,7 @@ class DataBlueService(BaseProductProvider):
             target_stores = self._determine_target_stores(clean_query, category)
 
         all_products: List[NormalizedProduct] = []
+        error_kinds: List[str] = []
 
         # Execute store requests concurrently to minimize search latency
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(target_stores)) as executor:
@@ -529,11 +539,44 @@ class DataBlueService(BaseProductProvider):
             for future in concurrent.futures.as_completed(future_to_store):
                 st = future_to_store[future]
                 try:
-                    prods = future.result()
+                    prods, err_kind = future.result()
+                    if err_kind:
+                        error_kinds.append(err_kind)
                     all_products.extend(prods)
                     logger.info("DataBlue store '%s' returned %d products for query '%s'", st, len(prods), clean_query)
                 except Exception as exc:
-                    logger.warning("DataBlue store '%s' search failed: %s", st, exc)
+                    error_kinds.append("http_error")
+                    logger.warning("DataBlue store '%s' search failed: %s", st, type(exc).__name__)
+
+        # Surface billing/auth/rate-limit failures honestly when no store succeeded
+        if not all_products and len(error_kinds) >= len(target_stores) and error_kinds:
+            if "insufficient_credits" in error_kinds:
+                return ProviderSearchOutput(
+                    provider_name=self.name,
+                    status="insufficient_credits",
+                    products=[],
+                    notice="DataBlue API returned HTTP 402: Insufficient credits. Upgrade or recharge PAYG credits on datablue.dev.",
+                )
+            if "auth_error" in error_kinds:
+                return ProviderSearchOutput(
+                    provider_name=self.name,
+                    status="awaiting_api_configuration",
+                    products=[],
+                    notice="DataBlue authentication failed (HTTP 401/403). Verify DATABLUE_API_KEY in environment settings.",
+                )
+            if "rate_limited" in error_kinds:
+                return ProviderSearchOutput(
+                    provider_name=self.name,
+                    status="rate_limited",
+                    products=[],
+                    notice="DataBlue rate limit reached (HTTP 429).",
+                )
+            return ProviderSearchOutput(
+                provider_name=self.name,
+                status="error_fallback",
+                products=[],
+                notice="DataBlue API requests failed or timed out across target stores.",
+            )
 
         # Apply price filters if requested
         if min_price is not None or max_price is not None:

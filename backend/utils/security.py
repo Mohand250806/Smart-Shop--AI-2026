@@ -145,12 +145,13 @@ def ensure_guest_session_cookie(request: Request, response: Response) -> str:
     settings = get_settings()
     guest_id = secrets.token_urlsafe(32)
     token = create_guest_session_token(guest_id)
+    is_prod = not settings.debug
     response.set_cookie(
         key=GUEST_SESSION_COOKIE,
         value=token,
         httponly=True,
-        samesite="lax",
-        secure=(not settings.debug),
+        samesite="none" if is_prod else "lax",
+        secure=is_prod,
         max_age=60 * 60 * 24 * 30,
         path="/",
     )

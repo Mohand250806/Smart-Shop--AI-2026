@@ -238,7 +238,7 @@ class ProductOrchestrator:
                     Product.updated_at >= cutoff,
                 )
             ) or 0
-            if cached_count >= 2:
+            if cached_count >= 1:
                 logger.info("Found %d fresh cached products in PostgreSQL for '%s'. Reusing cache.", cached_count, cache_query)
                 cached_res = search_database_products(
                     db=db,
@@ -334,10 +334,48 @@ class ProductOrchestrator:
                     datablue_status = "error_fallback"
 
         # -------------------------------------------------------------------------
-        # Step 3: Handle Failures - Clean Fallback to PostgreSQL
+        # Step 3: Resilience Fallback & Honest Failure Reporting
         # -------------------------------------------------------------------------
+        # When DataBlue returns 0 products (e.g. HTTP 402 insufficient credits, disabled, or failed)
+        # AND SerpApi found 0 products from its 8 primary stores, rescue verified offers across all
+        # 14 approved stores from SerpApi's google_immersive_product candidates without extra search calls.
+        used_immersive_fallback = False
+        if not serpapi_products and not datablue_products and run_serpapi and self.serpapi_service.is_configured():
+            try:
+                fallback_prods = self.serpapi_service.fetch_immersive_products(allow_all_approved=True)
+                if fallback_prods:
+                    serpapi_products = fallback_prods
+                    used_immersive_fallback = True
+                    logger.info(
+                        "SerpApi immersive fallback rescued %d verified products (DataBlue status: %s).",
+                        len(fallback_prods),
+                        datablue_status,
+                    )
+            except Exception as exc:
+                logger.warning("SerpApi immersive fallback failed: %s", type(exc).__name__)
+
         if not serpapi_products and not datablue_products:
-            logger.info("Neither provider returned live products. Operating on PostgreSQL database catalog.")
+            logger.info(
+                "Neither provider returned live products (serpapi=%s, datablue=%s). Operating on PostgreSQL catalog.",
+                serpapi_status,
+                datablue_status,
+            )
+            diag_parts = []
+            if datablue_status == "insufficient_credits":
+                diag_parts.append("DataBlue API credits exhausted (HTTP 402)")
+            elif datablue_status == "awaiting_api_configuration":
+                diag_parts.append("DataBlue API key missing or invalid")
+            elif datablue_status in ("rate_limited", "error_fallback"):
+                diag_parts.append(f"DataBlue unavailable ({datablue_status})")
+            if serpapi_status == "awaiting_api_configuration":
+                diag_parts.append("SerpApi key missing or invalid")
+            elif serpapi_status == "error_fallback":
+                diag_parts.append("SerpApi request failed or quota reached")
+            fallback_notice = (
+                f"Live search unavailable ({'; '.join(diag_parts)}). Operating safely on verified PostgreSQL database catalog."
+                if diag_parts
+                else "Operating safely on verified PostgreSQL database catalog."
+            )
             return search_database_products(
                 db=db,
                 q=q,
@@ -353,7 +391,7 @@ class ProductOrchestrator:
                 parsed=parsed,
                 provider_used="database",
                 provider_status="connected",
-                override_notice="Operating safely on verified PostgreSQL database catalog.",
+                override_notice=fallback_notice,
             )
 
         # -------------------------------------------------------------------------
@@ -361,13 +399,20 @@ class ProductOrchestrator:
         # -------------------------------------------------------------------------
         variant_catalog: Dict[str, NormalizedProduct] = {}
 
-        # 4a. Ingest SerpApi products (Assigned: Croma, Reliance Digital, Vijay Sales, Myntra, Meesho, Nykaa, Tata CLiQ, JioMart)
+        # 4a. Ingest SerpApi products (primary: 8 assigned stores; fallback: all 14 approved when DataBlue unavailable)
         for prod in serpapi_products:
-            approved_offers = [
-                o for o in prod.offers
-                if is_serpapi_assigned_store(o.store_name, url=o.product_url)
-                and o.current_price is not None and o.current_price >= 1.0
-            ]
+            if used_immersive_fallback:
+                approved_offers = [
+                    o for o in prod.offers
+                    if is_approved_store(o.store_name, url=o.product_url)
+                    and o.current_price is not None and o.current_price >= 1.0
+                ]
+            else:
+                approved_offers = [
+                    o for o in prod.offers
+                    if is_serpapi_assigned_store(o.store_name, url=o.product_url)
+                    and o.current_price is not None and o.current_price >= 1.0
+                ]
             if not approved_offers:
                 continue
             prod.offers = approved_offers
@@ -477,13 +522,20 @@ class ProductOrchestrator:
         if not contributed_providers:
             contributed_providers.append("PostgreSQL Cache")
 
+        total_count = len(summaries)
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        paged_summaries = summaries[start_idx:end_idx]
+
         provider_label = " + ".join(contributed_providers)
-        notice_text = f"Retrieved {len(summaries)} verified products via {provider_label}."
+        notice_text = f"Retrieved {total_count} verified products via {provider_label}."
+        if datablue_status == "insufficient_credits":
+            notice_text += " (Note: DataBlue credits exhausted — HTTP 402.)"
 
         return ProductSearchResponse(
-            items=summaries,
-            total=len(summaries),
-            page=1,
+            items=paged_summaries,
+            total=total_count,
+            page=page,
             page_size=page_size,
             provider_used="dual" if len(contributed_providers) > 1 else (contributed_providers[0].lower().split()[0]),
             provider_status="connected",

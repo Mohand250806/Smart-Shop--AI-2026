@@ -49,7 +49,6 @@ class CopilotProductCard(BaseModel):
     stores: List[StoreOfferItem] = Field(default_factory=list)
     specs: Dict[str, Any] = Field(default_factory=dict)
     price_insight: Optional[str] = None
-    is_refurbished: bool = False
     condition: Optional[str] = None
     warranty_info: Optional[str] = None
     is_mock: bool = False

@@ -1,4 +1,4 @@
-"""Product, Price, PriceHistory, Review, ReviewVideo, Offer, and RefurbishedProduct ORM models."""
+"""Product, Price, PriceHistory, Review, ReviewVideo, and Offer ORM models."""
 
 from datetime import datetime, timezone
 from typing import Optional
@@ -65,9 +65,6 @@ class Product(Base):
     reviews = relationship("Review", back_populates="product", cascade="all, delete-orphan")
     review_videos = relationship("ReviewVideo", back_populates="product", cascade="all, delete-orphan")
     offers = relationship("Offer", back_populates="product")
-    refurbished_listings = relationship(
-        "RefurbishedProduct", back_populates="product", cascade="all, delete-orphan"
-    )
     wishlists = relationship("Wishlist", back_populates="product", cascade="all, delete-orphan")
     price_alerts = relationship("PriceAlert", back_populates="product", cascade="all, delete-orphan")
 
@@ -241,41 +238,3 @@ class Offer(Base):
 
     store = relationship("Store", back_populates="offers")
     product = relationship("Product", back_populates="offers")
-
-
-class RefurbishedProduct(Base):
-    __tablename__ = "refurbished_products"
-    __table_args__ = (
-        CheckConstraint("refurbished_price > 0", name="ck_refurbished_price_positive"),
-        Index("ix_refurbished_product", "product_id", "refurbished_price"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    product_id: Mapped[Optional[int]] = mapped_column(
-        ForeignKey("products.id", ondelete="CASCADE"), nullable=True
-    )
-    store_id: Mapped[Optional[int]] = mapped_column(
-        ForeignKey("stores.id", ondelete="SET NULL"), nullable=True
-    )
-    title: Mapped[str] = mapped_column(String(300), nullable=False)
-    brand: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
-    category: Mapped[Optional[str]] = mapped_column(String(80), nullable=True, index=True)
-    seller_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
-    condition_type: Mapped[str] = mapped_column(String(40), default="Refurbished", nullable=False)
-    condition_grade: Mapped[str] = mapped_column(String(60), nullable=False)
-    condition_details: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    warranty_info: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
-    return_policy: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
-    refurbished_price: Mapped[float] = mapped_column(Float, nullable=False)
-    new_reference_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    savings_percent: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    currency: Mapped[str] = mapped_column(String(10), default="INR", nullable=False)
-    availability: Mapped[str] = mapped_column(String(60), default="In Stock", nullable=False)
-    product_url: Mapped[str] = mapped_column(String(1024), nullable=False)
-    source_provider: Mapped[str] = mapped_column(String(40), default="database", nullable=False)
-    is_reference_seed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    last_verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-
-    product = relationship("Product", back_populates="refurbished_listings")
-    store = relationship("Store", back_populates="refurbished_products")

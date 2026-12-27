@@ -24,14 +24,12 @@ from services.providers import (
     BaseProductProvider,
     NormalizedOffer,
     NormalizedProduct,
-    QuickCommerceProductProvider,
     RapidApiProductProvider,
     SerpApiProductProvider,
     SerpApiService,
     DataBlueService,
 )
 from services.search_nlp import parse_shopping_query
-from services.quickcommerce_usage_service import get_quickcommerce_usage_summary
 from utils.store_allowlist import normalize_approved_store, is_approved_store, APPROVED_STORES
 
 
@@ -48,8 +46,6 @@ def get_external_provider(settings: Optional[Settings] = None) -> Optional[BaseP
         return DataBlueService(cfg)
     if provider_key in ("serpapi", "serpapi_service"):
         return SerpApiService(cfg)
-    if provider_key == "quickcommerce":
-        return QuickCommerceProductProvider(cfg)
     if provider_key == "rapidapi":
         return RapidApiProductProvider(cfg)
     return None
@@ -294,7 +290,13 @@ def universal_search(
             provider_status="awaiting_api_configuration",
             override_notice=(
                 f"External provider '{provider.name}' is selected but "
-                + ("SERPAPI_API_KEY" if provider.name == "serpapi" else "QUICKCOMMERCE_API_KEY")
+                + (
+                    "SERPAPI_API_KEY"
+                    if provider.name == "serpapi"
+                    else "DATABLUE_API_KEY"
+                    if provider.name == "datablue"
+                    else "PRODUCT_DATA_API_KEY"
+                )
                 + " is unset or awaiting key entry in backend/.env. Operating safely on PostgreSQL database catalog."
             ),
         )

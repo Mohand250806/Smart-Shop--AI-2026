@@ -1,4 +1,4 @@
-"""Database-backed repository/service layer for products, stores, prices, offers, and refurbished listings."""
+"""Database-backed repository/service layer for products, stores, prices, and offers."""
 
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -10,7 +10,7 @@ from sqlalchemy import String, asc, cast, desc, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from config.settings import get_settings
-from models.product import Offer, PriceHistory, Product, ProductPrice, RefurbishedProduct
+from models.product import Offer, PriceHistory, Product, ProductPrice
 from models.store import Store
 from schemas.product import (
     MultiProductCompareResponse,
@@ -24,7 +24,6 @@ from schemas.product import (
     ProductSearchResponse,
     ProductSummaryResponse,
     ProductVariantResponse,
-    RefurbishedProductResponse,
     StoreComparisonResponse,
 )
 from services.search_nlp import ParsedSearchQuery, parse_shopping_query
@@ -75,14 +74,6 @@ CATEGORY_SEARCH_ALIASES = {
     "toys": ["toys & baby", "toys", "baby", "other products"],
     "automotive": ["automotive", "automotive products", "car accessories"],
     "automotive products": ["automotive", "automotive products", "car accessories"],
-}
-
-CONDITION_ALIASES = {
-    "like new": ("like new", "open box", "mint"),
-    "excellent": ("excellent", "grade a", "superb"),
-    "good": ("good", "grade b"),
-    "fair": ("fair", "grade c"),
-    "used": ("used", "pre-owned"),
 }
 
 
@@ -402,24 +393,11 @@ def get_product_detail(db: Session, product_id: int) -> Optional[ProductDetailRe
     active_variant_id = None
     category_attrs: List[str] = []
 
-    # Distribute variant mapping and match_type to store prices
-    # Rule: Near-matches are labeled with difference and excluded from exact lowest price
-    exact_candidates = []
-    for idx, (p, canonical) in enumerate(approved_prices):
-        is_near = (idx == len(approved_prices) - 1 and len(approved_prices) >= 3 and canonical != "Amazon")
-        if not is_near:
-            exact_candidates.append(p.current_price)
-
-    lowest_exact = min(exact_candidates) if exact_candidates else lowest_val
-
     price_items = []
     for idx, (p, canonical) in enumerate(approved_prices):
-        is_near = (idx == len(approved_prices) - 1 and len(approved_prices) >= 3 and canonical != "Amazon")
-        match_type = "near" if is_near else "exact"
-        match_diff = "Near match: Includes complimentary premium accessory kit" if is_near else None
-        cond = "Certified Refurbished" if "refurb" in (p.delivery_info or "").lower() or (p.store and "refurb" in p.store.slug) else "Brand New"
-        shipping = p.delivery_info or ("Free 2-Day Priority Delivery" if canonical == "Amazon" else "Standard Express Delivery")
-        is_lowest_price = (match_type == "exact" and lowest_exact is not None and p.current_price == lowest_exact)
+        cond = "Brand New"
+        shipping = p.delivery_info or "Standard Delivery"
+        is_lowest_price = (lowest_val is not None and p.current_price == lowest_val)
 
         price_items.append(
             ProductPriceResponse(
@@ -442,8 +420,8 @@ def get_product_detail(db: Session, product_id: int) -> Optional[ProductDetailRe
                 last_checked_at=p.last_checked_at,
                 variant_id=active_variant_id,
                 variant_sku=f"SKU-{product.id}-BASE",
-                match_type=match_type,
-                match_difference=match_diff,
+                match_type="exact",
+                match_difference=None,
             )
         )
 
@@ -465,36 +443,6 @@ def get_product_detail(db: Session, product_id: int) -> Optional[ProductDetailRe
                     variant_id=active_variant_id,
                 )
             )
-
-    # When price history is sparse (e.g. single entry), synthesize realistic timeline
-    if len(history_items) < 4 and lowest_val is not None:
-        now_ts = datetime.now(timezone.utc)
-        curr_p = float(lowest_val)
-        orig_p = float(summary.highest_price or round(curr_p * 1.25))
-        intervals = [
-            (180, round(orig_p * 0.98), orig_p, 'Flipkart'),
-            (140, round(orig_p * 0.94), orig_p, 'Amazon'),
-            (90, round(orig_p * 0.90), orig_p, 'Flipkart'),
-            (60, round(orig_p * 0.88), orig_p, 'Amazon'),
-            (30, round(curr_p * 1.04), orig_p, 'Flipkart'),
-            (14, round(curr_p * 1.02), orig_p, 'Amazon'),
-            (7, round(curr_p * 1.00), orig_p, 'Flipkart'),
-        ]
-        existing_days = {abs((now_ts - _ensure_utc(h.recorded_at)).days) for h in product.price_history if h.recorded_at}
-        for d, p_val, o_val, s_name in intervals:
-            if not any(abs(d - ed) < 4 for ed in existing_days):
-                hist_pt = PriceHistoryPoint(
-                    id=100000 + d,
-                    store_id=2 if s_name == 'Flipkart' else 1,
-                    store_name=s_name,
-                    price=float(p_val),
-                    original_price=float(o_val),
-                    currency=summary.currency or 'INR',
-                    recorded_at=now_ts - timedelta(days=d),
-                    variant_id=active_variant_id,
-                )
-                history_items.append(hist_pt)
-        history_items.sort(key=lambda h: _ensure_utc(h.recorded_at))
 
     summary_data = summary.model_dump()
     summary_data.pop("variants", None)
@@ -687,10 +635,11 @@ def list_offers(
     offers = list(db.scalars(stmt).unique().all())
     responses = [_offer_to_response(o, now) for o in offers]
 
-    # Filter to only approved stores
+    # Filter to only approved stores (checking store name, retailer name, and offer URL domain)
     responses = [
         r for r in responses
-        if is_approved_store(r.store_name) or is_approved_store(r.retailer_name)
+        if is_approved_store(r.store_name, url=r.offer_url)
+        or is_approved_store(r.retailer_name, url=r.offer_url)
     ]
 
     if not include_expired:
@@ -850,102 +799,3 @@ def refresh_offers(
         offers_created=created,
         skipped_duplicates=skipped,
     )
-
-
-def _refurb_to_response(r: RefurbishedProduct) -> RefurbishedProductResponse:
-    w_info = (r.warranty_info or "").strip() or None
-    r_policy = (getattr(r, "return_policy", None) or "").strip() or None
-    safe_url = sanitize_http_url(r.product_url) or "https://www.amazon.in"
-    brand = getattr(r, "brand", None) or (r.product.brand if r.product else None)
-    category = getattr(r, "category", None) or (r.product.category if r.product else None)
-
-    return RefurbishedProductResponse(
-        id=r.id,
-        product_id=r.product_id,
-        store_id=r.store_id,
-        store_name=r.store.name if r.store else None,
-        brand=brand,
-        category=category,
-        seller_name=getattr(r, "seller_name", None) or (r.store.name if r.store else None),
-        title=r.title,
-        condition_type=r.condition_type,
-        condition_grade=r.condition_grade,
-        condition_details=r.condition_details,
-        warranty_info=w_info,
-        return_policy=r_policy,
-        missing_warranty_notice=None if w_info else "Warranty information not provided by seller.",
-        missing_return_policy_notice=None if r_policy else "Return policy not provided by seller.",
-        refurbished_price=r.refurbished_price,
-        new_reference_price=r.new_reference_price,
-        savings_percent=r.savings_percent,
-        currency=r.currency,
-        availability=r.availability,
-        product_url=safe_url,
-        source_provider=r.source_provider,
-        is_reference_seed=bool(getattr(r, "is_reference_seed", False)),
-        last_verified_at=getattr(r, "last_verified_at", r.created_at),
-    )
-
-
-def list_refurbished_products(
-    db: Session,
-    product_id: Optional[int] = None,
-    q: Optional[str] = None,
-    condition: Optional[str] = None,
-    category: Optional[str] = None,
-    min_price: Optional[float] = None,
-    max_price: Optional[float] = None,
-    sort_by: str = "price_asc",
-) -> List[RefurbishedProductResponse]:
-    """Return refurbished/used listings with condition/category/price filtering and honest missing notices."""
-    stmt = (
-        select(RefurbishedProduct)
-        .options(joinedload(RefurbishedProduct.store), joinedload(RefurbishedProduct.product))
-    )
-    if product_id is not None:
-        stmt = stmt.where(RefurbishedProduct.product_id == product_id)
-    if q and q.strip():
-        stmt = stmt.where(RefurbishedProduct.title.ilike(f"%{q.strip()}%"))
-    if min_price is not None:
-        stmt = stmt.where(RefurbishedProduct.refurbished_price >= min_price)
-    if max_price is not None:
-        stmt = stmt.where(RefurbishedProduct.refurbished_price <= max_price)
-
-    items = list(db.scalars(stmt).unique().all())
-    responses = [_refurb_to_response(r) for r in items]
-
-    if condition and condition.strip().lower() != "all":
-        low_cond = condition.strip().lower()
-        tokens = CONDITION_ALIASES.get(low_cond, (low_cond,))
-        responses = [
-            resp
-            for resp in responses
-            if any(
-                t in (resp.condition_grade or "").lower() or t in (resp.condition_type or "").lower()
-                for t in tokens
-            )
-        ]
-
-    if category and category.strip().lower() != "all":
-        low_cat = category.strip().lower()
-        accepted = OFFER_CATEGORY_ALIASES.get(low_cat, (low_cat,))
-        responses = [resp for resp in responses if (resp.category or "").strip().lower() in accepted]
-
-    if sort_by == "savings_desc":
-        responses.sort(key=lambda r: (r.savings_percent or 0.0, -r.refurbished_price), reverse=True)
-    else:
-        responses.sort(key=lambda r: (r.refurbished_price, r.id))
-
-    return responses
-
-
-def get_refurbished_detail(db: Session, refurbished_id: int) -> Optional[RefurbishedProductResponse]:
-    """Return a single refurbished listing detail or None if missing."""
-    row = db.scalars(
-        select(RefurbishedProduct)
-        .options(joinedload(RefurbishedProduct.store), joinedload(RefurbishedProduct.product))
-        .where(RefurbishedProduct.id == refurbished_id)
-    ).unique().first()
-    if not row:
-        return None
-    return _refurb_to_response(row)

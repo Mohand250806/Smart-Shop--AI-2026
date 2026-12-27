@@ -28,4 +28,3 @@ class Store(Base):
     product_prices = relationship("ProductPrice", back_populates="store", cascade="all, delete-orphan")
     price_history = relationship("PriceHistory", back_populates="store", cascade="all, delete-orphan")
     offers = relationship("Offer", back_populates="store")
-    refurbished_products = relationship("RefurbishedProduct", back_populates="store")

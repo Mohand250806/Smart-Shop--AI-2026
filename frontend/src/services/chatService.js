@@ -185,7 +185,6 @@ function normalizeProduct(raw = {}) {
     stores,
     specs: raw.specs || {},
     price_insight: raw.price_insight || null,
-    is_refurbished: Boolean(raw.is_refurbished),
     condition: raw.condition || null,
     warranty_info: raw.warranty_info || null,
     is_mock: Boolean(raw.is_mock),

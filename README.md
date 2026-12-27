@@ -2,7 +2,7 @@
 
 SMART SHOP is a full-stack AI shopping intelligence platform built with **React + Vite**, **FastAPI**, **SQLAlchemy**, **PostgreSQL 18**, **Groq API** (`openai/gpt-oss-120b`), **Google Gemini (`google-genai` / `gemini-3.8-flash`)**, and the **YouTube Data API**.
 
-It combines multi-store product search and comparison, deterministic 0–100 deal scoring, historical price analytics, review sentiment and YouTube review intelligence, conversational shopping assistance, and PostgreSQL-backed wishlists, price alerts, notifications, offers, and refurbished product discovery inside a **Cyber Neon OLED** interface.
+It combines multi-store product search and comparison, deterministic 0–100 deal scoring, historical price analytics, review sentiment and YouTube review intelligence, conversational shopping assistance, and PostgreSQL-backed wishlists, price alerts, notifications, and offers inside a **Cyber Neon OLED** interface.
 
 ---
 
@@ -13,7 +13,7 @@ It combines multi-store product search and comparison, deterministic 0–100 dea
 - **Full-Page AI Shopping Assistant (`/assistant`)**: Grounded multi-turn shopping conversations and product comparisons persisted per authenticated user (`user_id`) or signed `HttpOnly` guest cookie (`smart_shop_guest_session`).
 - **Price Intelligence & Smart Shopping Score (0–100)**: Historical min/max/average analytics, 7/30/90/180-day trends, deduplicated snapshots, deterministic `BUY NOW` / `GOOD DEAL` / `WAIT` / `INSUFFICIENT DATA` verdicts, and an explainable 5-component score.
 - **AI Review Intelligence & YouTube Integration**: Prompt-injection-isolated review sentiment classification (`Positive`, `Negative`, `Neutral`, `Mixed`, `Unknown`), aspect observations, YouTube metadata caching with quota protection, and honest transcript unavailability handling.
-- **Persistent Shopping Hub**: PostgreSQL-synced Wishlist, store/target/drop% Price Alerts, deduplicated Notifications, Smart Offers Hub with expiry and coupon verification flags, and Refurbished product filtering with transparent missing-warranty disclosures.
+- **Persistent Shopping Hub**: PostgreSQL-synced Wishlist, store/target/drop% Price Alerts, deduplicated Notifications, and Smart Offers Hub with expiry and coupon verification flags.
 
 ---
 
@@ -34,10 +34,10 @@ It combines multi-store product search and comparison, deterministic 0–100 dea
 ```text
 SMART SHOP PROJECT/
 ├── backend/
-│   ├── alembic/versions/       # 0001..0004 migrations (PostgreSQL 18 DDL)
+│   ├── alembic/versions/       # 0001..0005 migrations (PostgreSQL 18 DDL)
 │   ├── config/settings.py      # Env-driven Pydantic Settings (zero hardcoded secrets)
 │   ├── database/               # SQLAlchemy engine/sessions & development catalog seeder
-│   ├── models/                 # 14 domain ORM tables (user, store, product, chat)
+│   ├── models/                 # 13 domain ORM tables (user, store, product, chat)
 │   ├── routes/                 # FastAPI routers mounted at /api/v1
 │   ├── schemas/                # Strict Pydantic request/response validation schemas
 │   ├── services/
@@ -78,7 +78,7 @@ Live UI screenshots are not committed because local PostgreSQL authentication an
 - `/assistant` — Full-Page AI Shopping Assistant & Persistent Chat History
 - `/wishlist` — PostgreSQL Wishlist with Trends & Smart Shopping Scores
 - `/price-tracker` — Target Price & Percentage-Drop Alert Monitor
-- `/offers` — Smart Offers Hub & Refurbished Product Discovery
+- `/offers` — Smart Offers Hub
 - `/notifications` — Paginated Notification Center
 - `/profile` — JWT Sign In / Register & Budget Preferences
 - `/about` — Live Telemetry (`/api/v1/health`) & Architecture Overview
@@ -120,5 +120,5 @@ Open `http://localhost:5173` in your browser. API documentation is served at `ht
 - [`INSTALLATION.md`](INSTALLATION.md) — Python, Node.js, PostgreSQL 18, migrations, seeding & environment setup
 - [`FEATURES.md`](FEATURES.md) — Complete feature breakdown across Phases 1–10
 - [`API_DOCUMENTATION.md`](API_DOCUMENTATION.md) — Every FastAPI endpoint, parameter, auth requirement & error format
-- [`DATABASE_DOCUMENTATION.md`](DATABASE_DOCUMENTATION.md) — All 14 PostgreSQL tables, relationships, constraints & migrations
+- [`DATABASE_DOCUMENTATION.md`](DATABASE_DOCUMENTATION.md) — All 13 PostgreSQL domain tables, relationships, constraints & migrations
 - [`TESTING.md`](TESTING.md) — Automated test results (`51 passed`), Vite build status & live credential boundaries

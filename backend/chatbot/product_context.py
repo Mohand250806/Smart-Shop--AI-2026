@@ -349,7 +349,6 @@ def build_product_card(db: Session, product_id: int) -> Optional[CopilotProductC
         stores=store_offers,
         specs=clean_specs,
         price_insight=price_insight,
-        is_refurbished=False,
         is_mock=False,
     )
 

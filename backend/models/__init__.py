@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models package exporting Base and all 14 domain models."""
+"""SQLAlchemy ORM models package exporting Base and all 13 domain models."""
 
 from database.session import Base
 from models.user import User, Wishlist, PriceAlert, Notification
@@ -10,7 +10,6 @@ from models.product import (
     Review,
     ReviewVideo,
     Offer,
-    RefurbishedProduct,
 )
 from models.chat import ChatSession, ChatMessage
 
@@ -29,5 +28,4 @@ __all__ = [
     "Offer",
     "ChatSession",
     "ChatMessage",
-    "RefurbishedProduct",
 ]

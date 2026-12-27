@@ -6,21 +6,26 @@ from services.providers.base import (
     NormalizedProduct,
     ProviderSearchOutput,
 )
-from services.providers.quickcommerce_provider import QuickCommerceProductProvider
 from services.providers.serpapi_provider import SerpApiProductProvider
 from services.providers.rapidapi_provider import RapidApiProductProvider
-from services.serpapi_service import SerpApiService
-from services.datablue_service import DataBlueService
 
-# Alias for provider consistency
-DataBlueProductProvider = DataBlueService
+
+def __getattr__(name: str):
+    """Lazily expose SerpApiService and DataBlueService to prevent circular imports."""
+    if name == "SerpApiService":
+        from services.serpapi_service import SerpApiService
+        return SerpApiService
+    if name in ("DataBlueService", "DataBlueProductProvider"):
+        from services.datablue_service import DataBlueService
+        return DataBlueService
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "BaseProductProvider",
     "NormalizedOffer",
     "NormalizedProduct",
     "ProviderSearchOutput",
-    "QuickCommerceProductProvider",
     "SerpApiProductProvider",
     "RapidApiProductProvider",
     "SerpApiService",

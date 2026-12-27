@@ -164,7 +164,6 @@ def generate_gemini_reply(
             "stores": [{"store": s.store, "price_inr": s.price, "availability": s.availability} for s in p.stores],
             "specs": p.specs,
             "price_insight": p.price_insight,
-            "is_refurbished": p.is_refurbished,
             "condition": p.condition,
             "warranty_info": p.warranty_info,
         }

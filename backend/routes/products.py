@@ -73,13 +73,6 @@ def get_product_providers():
     return get_provider_status_info()
 
 
-@router.get("/products/quickcommerce-credits")
-def get_qc_credits():
-    """Return transparent status of QuickCommerce remaining credits and daily request usage."""
-    from services.quickcommerce_usage_service import get_quickcommerce_usage_summary
-    return get_quickcommerce_usage_summary()
-
-
 @router.get("/products/categories", response_model=List[str])
 def get_categories(db: Session = Depends(get_db)):
     """List distinct product categories stored in the database."""

@@ -48,16 +48,6 @@ class Settings(BaseSettings):
     datablue_default_lon: float = 77.5946
     datablue_request_timeout: float = 15.0
 
-    # Deprecated / Legacy fallback provider settings preserved for safety
-    quickcommerce_enabled: bool = False
-    quickcommerce_api_key: str = ""
-    quickcommerce_api_base_url: str = "https://api.quickcommerceapi.com"
-    quickcommerce_default_lat: float = 12.9716
-    quickcommerce_default_lon: float = 77.5946
-    quickcommerce_default_pincode: str = "560001"
-    quickcommerce_max_requests_per_day: int = 5
-    quickcommerce_platforms: str = "BlinkIt,Zepto,BigBasket,JioMart,Amazon,Flipkart,Myntra,Ajio,Meesho,Nykaa"
-
     product_data_api_key: str = ""
     product_api_host: str = "real-time-product-search.p.rapidapi.com"
     default_country: str = "in"
@@ -102,14 +92,10 @@ class Settings(BaseSettings):
             "serpapi_configured": bool(self.serpapi_api_key.strip() or self.product_data_api_key.strip()),
             "datablue_enabled": self.datablue_enabled,
             "datablue_configured": bool(self.datablue_api_key.strip()),
-            "quickcommerce_enabled": self.quickcommerce_enabled,
-            "quickcommerce_configured": bool(self.quickcommerce_api_key.strip()),
-            "quickcommerce_max_requests_per_day": self.quickcommerce_max_requests_per_day,
             "product_api_configured": bool(
                 self.serpapi_api_key.strip()
                 or self.datablue_api_key.strip()
                 or self.product_data_api_key.strip()
-                or self.quickcommerce_api_key.strip()
             ),
             "youtube_configured": bool(self.youtube_api_key.strip()),
         }

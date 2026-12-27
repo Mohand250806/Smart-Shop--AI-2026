@@ -18,14 +18,14 @@ cd "c:\Users\darsh\OneDrive\Desktop\SMART SHOP PROJECT\backend"
 | Test File | Scope Covered |
 | :--- | :--- |
 | `test_phase1_health.py` | Root `/`, `/api/v1/health`, safe non-secret config output |
-| `test_phase2_db_auth.py` | All 14 ORM tables, unique/check constraints, JWT auth register/login/profile, DB catalog routes, Alembic PostgreSQL SQL compilation |
+| `test_phase2_db_auth.py` | All 13 domain ORM tables, unique/check constraints, JWT auth register/login/profile, DB catalog routes, Alembic PostgreSQL SQL compilation |
 | `test_phase4_search_compare.py` | NL query parser, universal search filters/sorting, store comparison, SerpApi/RapidAPI mocked adapters & unconfigured fallback |
 | `test_phase5_ai.py` | JSON fence/payload parser, Groq->Gemini automatic failover, AI status/verify/explain/compare routes |
 | `test_phase6_chat_recommendations.py` | Chat lifecycle, conversation ownership, recommendation scoring, provider fallback, DB operational error 503 handler |
 | `test_phase7_intelligence_security.py` | Historical metrics, 7/30/90/180d windows, insufficient-history honesty, 5 trend bands, `BUY NOW`/`GOOD DEAL`/`WAIT`, snapshot dedup, mocked SerpApi capture & failure preservation, Smart Score 5-component breakdown, guest cookie isolation & forged JWT/body tamper checks, Alembic `0002` DDL |
 | `test_phase8_reviews_youtube.py` | Review deduplication & omitted author/verified honesty, pagination/filtering, text-over-rating classification across all 5 labels, prompt-injection defense, Groq->Gemini review fallback & invalid JSON fallback, analysis caching, empty review handling, mocked YouTube search/statistics/cache/quota error preservation, unavailable vs authorized transcript analysis, Alembic `0003` DDL |
-| `test_phase9_shopping_hub.py` | Auth/guest wishlist isolation & 409 dedup, price alert edit/pause/resume/trigger/out-of-stock safety, deduplicated notification read/mark-all-read/delete/ownership, offer expiry/sorting/refresh error preservation, refurbished missing-warranty disclosure, scheduler lock & isolated session cycle, Alembic `0004` DDL |
-| `test_phase10_security_audit.py` | Guest JWT rejection in bearer headers, malformed JWT `sub` handling (`401`), `javascript:`/`data:` URL sanitization across catalog/offers/refurbished, status endpoint secret-leakage checks |
+| `test_phase9_shopping_hub.py` | Auth/guest wishlist isolation & 409 dedup, price alert edit/pause/resume/trigger/out-of-stock safety, deduplicated notification read/mark-all-read/delete/ownership, offer expiry/sorting/refresh error preservation, scheduler lock & isolated session cycle, Alembic `0004`/`0005` DDL |
+| `test_phase10_security_audit.py` | Guest JWT rejection in bearer headers, malformed JWT `sub` handling (`401`), `javascript:`/`data:` URL sanitization across catalog/offers, status endpoint secret-leakage checks |
 
 ---
 
@@ -61,4 +61,4 @@ npm run build
 3. Visit `/about` and confirm **PostgreSQL Connected** + provider integration statuses.
 4. Search `"Laptop"` on `/products`, open a detail page (`/products/:id`), inspect multi-store comparison, Smart Shopping Score, Price Intelligence trends, and trigger **Analyze Reviews** + **Record Snapshot**.
 5. Save an item to Wishlist (`/wishlist`), set a target Price Alert below or near current price (`/price-tracker`), click **Evaluate Alerts Now**, and verify unread notification badge + `/notifications` page.
-6. Verify `/assistant` persists guest/user chats across page reloads cleanly and `/offers` filters offers and refurbished items.
+6. Verify `/assistant` persists guest/user chats across page reloads cleanly and `/offers` filters offers properly.
