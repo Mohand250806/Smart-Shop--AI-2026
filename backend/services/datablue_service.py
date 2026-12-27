@@ -134,50 +134,9 @@ def _parse_review_count(raw_reviews: Any) -> int:
 
 
 def _extract_variant_key(title: str, brand: str) -> str:
-    """
-    Extract a unique variant key based on Brand, Core Model, Storage, Capacity/Size, and Color.
-    Ensures that identical product variants across stores group together into a comparison,
-    while distinct variants (e.g. S25 128GB vs 256GB, 253L vs 324L refrigerator) stay separate.
-    """
-    clean = title.lower()
-
-    # 1. Storage / Capacity extraction
-    storage_match = re.search(r"\b(32\s*gb|64\s*gb|128\s*gb|256\s*gb|512\s*gb|1\s*tb|2\s*tb)\b", clean)
-    storage = storage_match.group(1).replace(" ", "") if storage_match else ""
-
-    capacity_match = re.search(r"\b(\d+\s*(?:l|litre|litres|kg|inch|cm))\b", clean)
-    capacity = capacity_match.group(1).replace(" ", "") if capacity_match else ""
-
-    # 2. Color extraction
-    color_candidates = [
-        "titanium black", "titanium gray", "titanium grey", "titanium violet", "titanium yellow",
-        "natural titanium", "desert titanium", "white titanium", "black titanium",
-        "phantom black", "midnight", "starlight", "space black", "space gray", "space grey",
-        "silver", "gold", "blue", "green", "red", "purple", "white", "black", "navy", "mint", "yellow"
-    ]
-    color = ""
-    for c in color_candidates:
-        if re.search(rf"\b{re.escape(c)}\b", clean):
-            color = c.replace(" ", "-").replace("grey", "gray")
-            break
-
-    # 3. Clean core product title
-    core_clean = re.sub(r"\b\d+\s*(?:gb|tb)\s*(?:ram)?\b", " ", clean)
-    core_clean = re.sub(r"\b\d+\s*(?:l|litre|litres|kg|inch|cm)\b", " ", core_clean)
-    for c in color_candidates:
-        core_clean = re.sub(rf"\b{re.escape(c)}\b", " ", core_clean)
-    core_clean = re.sub(r"[^\w\s-]", " ", core_clean)
-
-    stopwords = {
-        "online", "best", "price", "buy", "at", "on", "in", "india", "free", "shipping",
-        "delivery", "offer", "discount", "sale", "new", "deal", "cheap", "original",
-        "genuine", "latest", "with", "for", "and", "5g", "4g", "lte", "smartphone",
-        "mobile", "phone", "storage", "ram", "rom", "official", "warranty"
-    }
-    words = [w for w in core_clean.split() if w not in stopwords and len(w) > 1]
-    core = "-".join(words[:4])
-
-    return f"{brand.lower()}::{core}::{storage}::{capacity}::{color}".strip(":")
+    """Delegate to the shared canonical variant key builder across all layers."""
+    from utils.product_filters import compute_canonical_variant_key
+    return compute_canonical_variant_key(title, brand)
 
 
 class DataBlueService(BaseProductProvider):
@@ -315,6 +274,9 @@ class DataBlueService(BaseProductProvider):
                 continue
 
             title = (item.get("title") or item.get("name") or item.get("product_name") or "").strip()
+            from utils.product_filters import is_refurbished_product
+            if is_refurbished_product(title):
+                continue
             price = _extract_price(
                 item.get("price_value")
                 or item.get("selling_price_value")
@@ -425,13 +387,20 @@ class DataBlueService(BaseProductProvider):
                 store_domain=domain,
             )
 
+            from utils.product_filters import infer_canonical_category
+            inferred_cat = infer_canonical_category(
+                title,
+                provider_category=item.get("category"),
+                fallback_category=category if category and category.lower() != "all" else None,
+            )
+
             parsed_products.append(
                 NormalizedProduct(
                     external_id=f"db-{ext_id}",
                     source_provider=self.name,
                     title=title,
                     brand=brand,
-                    category=(category if category and category.lower() != "all" else None) or item.get("category") or "General",
+                    category=inferred_cat,
                     description=item.get("description") or f"{title} from {canonical_store}.",
                     image_url=image_url,
                     specs_json={
@@ -460,7 +429,7 @@ class DataBlueService(BaseProductProvider):
             or any(w in q_lower for w in GROCERY_KEYWORDS)
         )
         is_fashion = (
-            cat_lower in ("fashion", "clothing", "apparel", "footwear")
+            cat_lower in ("fashion", "fashion products", "clothing", "apparel", "footwear", "shoes")
             or any(w in q_lower for w in FASHION_KEYWORDS)
         )
 
@@ -507,7 +476,9 @@ class DataBlueService(BaseProductProvider):
                 notice="DATABLUE_API_KEY is not configured in backend/.env. Operating safely on database catalog.",
             )
 
-        clean_query = query.strip()
+        clean_query = (query or "").strip()
+        if not clean_query and category and category.strip().lower() != "all":
+            clean_query = category.strip()
         if not clean_query:
             return ProviderSearchOutput(
                 provider_name=self.name,
@@ -574,7 +545,7 @@ class DataBlueService(BaseProductProvider):
             if "auth_error" in error_kinds:
                 return ProviderSearchOutput(
                     provider_name=self.name,
-                    status="awaiting_api_configuration",
+                    status="auth_error",
                     products=[],
                     notice="DataBlue authentication failed (HTTP 401/403). Verify DATABLUE_API_KEY in environment settings.",
                 )

@@ -23,6 +23,12 @@ from services.price_intelligence_service import analyze_price_intelligence, gene
 from services.product_service import universal_search
 from services.scoring_service import calculate_smart_shopping_score
 from services.search_nlp import parse_shopping_query
+from utils.product_filters import (
+    compute_model_variant_match_score,
+    explicitly_requests_accessory,
+    is_accessory_product,
+    matches_requested_product_type,
+)
 
 
 @dataclass
@@ -86,16 +92,17 @@ def _pick_best_product_for_target(items: List[Any], query_seg: str) -> Optional[
     products with confirmed prices and penalizing unasked variants or accessories.
     """
     q_low = (query_seg or "").lower()
-    variants = ["plus", "pro", "max", "ultra", "fe", "mini", "lite", "edge", "16e", "se"]
+    wants_accessory = explicitly_requests_accessory(query_seg) is not None
+    variants = ["plus", "pro", "max", "ultra", "fe", "mini", "lite", "edge", "16e", "17e", "se", "air"]
     asked_variants = [v for v in variants if re.search(r"\b" + v + r"\b", q_low)]
 
     candidates = []
     for it in items:
         if it.lowest_price is None or it.lowest_price <= 0:
             continue
-        t_low = (it.title or "").lower()
-        if any(acc in t_low for acc in ["case", "cover", "protector", "guard", "adaptor", "cable", "sleeve", "strap"]):
+        if not wants_accessory and is_accessory_product(it.title or "", getattr(it, "category", "") or ""):
             continue
+        t_low = (it.title or "").lower()
 
         has_unasked = any(re.search(r"\b" + v + r"\b", t_low) for v in variants if v not in asked_variants)
         words = q_low.split()
@@ -108,10 +115,10 @@ def _pick_best_product_for_target(items: List[Any], query_seg: str) -> Optional[
     if not candidates:
         for it in items:
             if it.lowest_price is not None and it.lowest_price > 0:
-                t_low = (it.title or "").lower()
-                if not any(acc in t_low for acc in ["case", "cover", "protector", "guard", "adaptor"]):
-                    return it
-        return items[0] if items else None
+                if not wants_accessory and is_accessory_product(it.title or "", getattr(it, "category", "") or ""):
+                    continue
+                return it
+        return None
 
     candidates.sort(key=lambda x: -x[0])
     return candidates[0][1]
@@ -569,18 +576,65 @@ def gather_copilot_context(
         page_size=8,
     )
 
-    items = list(search_res.items or [])
+    items = [
+        i for i in (search_res.items or [])
+        if matches_requested_product_type(
+            i.title,
+            i.category,
+            raw_query=message,
+            inferred_category=parsed.inferred_category,
+            specs_json=i.specs_json,
+        )
+    ]
     if parsed.inferred_max_price is not None:
         items = [
             i for i in items
-            if i.lowest_price is None or i.lowest_price <= parsed.inferred_max_price
+            if i.lowest_price is not None and i.lowest_price <= parsed.inferred_max_price
         ]
-        items.sort(key=lambda i: (i.lowest_price is None, i.lowest_price or 0.0))
+    if parsed.inferred_min_price is not None:
+        items = [
+            i for i in items
+            if i.lowest_price is not None and i.lowest_price >= parsed.inferred_min_price
+        ]
+
+    # Rank relevant exact model/variant matches first, balancing specs/rating/price
+    if sort_mode == "price_asc":
+        items.sort(
+            key=lambda i: (
+                -compute_model_variant_match_score(i.title, message),
+                i.lowest_price is None,
+                i.lowest_price or 0.0,
+            )
+        )
+    elif sort_mode == "rating_desc":
+        items.sort(
+            key=lambda i: (
+                -compute_model_variant_match_score(i.title, message),
+                -(i.rating or 0.0),
+                i.lowest_price if i.lowest_price is not None else 1e12,
+            )
+        )
+    else:
+        items.sort(
+            key=lambda i: (
+                -compute_model_variant_match_score(i.title, message),
+                -(i.store_count or 0),
+                -(i.rating or 0.0),
+            )
+        )
 
     cards = [c for item in items[:4] if (c := build_product_card(db, item.id)) is not None]
     notes = []
-    if search_res.notice:
+    if not cards:
+        notes.append(
+            "No matching products were found in the verified catalog for the requested product type and budget. "
+            "Do NOT recommend accessories, unrelated products, or invent specifications/prices."
+        )
+    elif search_res.notice:
         notes.append(search_res.notice)
+    for c in cards:
+        if len(c.stores) == 1:
+            notes.append(f"{c.title}: Only 1 verified store offer ({c.stores[0].store}) is currently recorded.")
 
     return CopilotContextBundle(
         intent="product_search",

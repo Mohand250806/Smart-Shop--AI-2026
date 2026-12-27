@@ -25,6 +25,12 @@ from services.providers.base import (
     NormalizedProduct,
     ProviderSearchOutput,
 )
+from utils.product_filters import (
+    compute_canonical_variant_key,
+    infer_canonical_category,
+    is_refurbished_product,
+    matches_requested_product_type,
+)
 from utils.store_allowlist import (
     APPROVED_STORE_SET,
     SERPAPI_ASSIGNED_STORES,
@@ -119,50 +125,9 @@ def _parse_review_count(raw_reviews: Any) -> int:
 
 
 def _extract_variant_key(title: str, brand: str) -> str:
-    """
-    Extract a unique variant key based on Brand, Core Model, Storage, Capacity/Size, and Color.
-    Ensures that identical product variants across stores group together into a comparison,
-    while distinct variants (e.g. S25 128GB vs 256GB, 253L vs 324L refrigerator) stay separate.
-    """
-    clean = title.lower()
-
-    # 1. Storage / Capacity extraction
-    storage_match = re.search(r"\b(32\s*gb|64\s*gb|128\s*gb|256\s*gb|512\s*gb|1\s*tb|2\s*tb)\b", clean)
-    storage = storage_match.group(1).replace(" ", "") if storage_match else ""
-
-    capacity_match = re.search(r"\b(\d+\s*(?:l|litre|litres|kg|inch|cm))\b", clean)
-    capacity = capacity_match.group(1).replace(" ", "") if capacity_match else ""
-
-    # 2. Color extraction
-    color_candidates = [
-        "titanium black", "titanium gray", "titanium grey", "titanium violet", "titanium yellow",
-        "natural titanium", "desert titanium", "white titanium", "black titanium",
-        "phantom black", "midnight", "starlight", "space black", "space gray", "space grey",
-        "silver", "gold", "blue", "green", "red", "purple", "white", "black", "navy", "mint", "yellow"
-    ]
-    color = ""
-    for c in color_candidates:
-        if re.search(rf"\b{re.escape(c)}\b", clean):
-            color = c.replace(" ", "-").replace("grey", "gray")
-            break
-
-    # 3. Clean core product title
-    core_clean = re.sub(r"\b\d+\s*(?:gb|tb)\s*(?:ram)?\b", " ", clean)
-    core_clean = re.sub(r"\b\d+\s*(?:l|litre|litres|kg|inch|cm)\b", " ", core_clean)
-    for c in color_candidates:
-        core_clean = re.sub(rf"\b{re.escape(c)}\b", " ", core_clean)
-    core_clean = re.sub(r"[^\w\s-]", " ", core_clean)
-
-    stopwords = {
-        "online", "best", "price", "buy", "at", "on", "in", "india", "free", "shipping",
-        "delivery", "offer", "discount", "sale", "new", "deal", "cheap", "original",
-        "genuine", "latest", "with", "for", "and", "5g", "4g", "lte", "smartphone",
-        "mobile", "phone", "storage", "ram", "rom", "official", "warranty"
-    }
-    words = [w for w in core_clean.split() if w not in stopwords and len(w) > 1]
-    core = "-".join(words[:4])
-
-    return f"{brand.lower()}::{core}::{storage}::{capacity}::{color}".strip(":")
+    """Delegate to the shared canonical variant key builder across all layers."""
+    from utils.product_filters import compute_canonical_variant_key
+    return compute_canonical_variant_key(title, brand)
 
 
 class SerpApiService(BaseProductProvider):
@@ -178,6 +143,9 @@ class SerpApiService(BaseProductProvider):
     def __init__(self, settings: Optional[Settings] = None, http_client: Optional[httpx.Client] = None) -> None:
         self.settings = settings or get_settings()
         self._client = http_client
+        self._last_immersive_candidates: List[Dict[str, Any]] = []
+        self._last_immersive_payloads: List[tuple[Dict[str, Any], Dict[str, Any]]] = []
+        self._last_approved_shopping_fallback: List[NormalizedProduct] = []
 
     @property
     def api_key(self) -> str:
@@ -237,8 +205,16 @@ class SerpApiService(BaseProductProvider):
                 notice="SERPAPI_API_KEY is not configured in backend/.env. Operating safely on database catalog.",
             )
 
-        effective_q = f"{query} {category}".strip() if category and category.lower() != "all" else query
-        effective_q = effective_q or category or "smartphones"
+        # Reset per-search caches so stale data from previous queries never leaks
+        self._last_immersive_candidates = []
+        self._last_immersive_payloads = []
+        self._last_approved_shopping_fallback = []
+
+        clean_query = (query or "").strip()
+        clean_cat = (category or "").strip() if category and category.lower() != "all" else ""
+        # Use exact user query when present (avoid appending redundant words like "iPhone 16 Smartphones"
+        # or "HP Pavilion Laptop Laptops"); use category only when user browsed without a query.
+        effective_q = clean_query or clean_cat or "smartphones"
 
         country = getattr(self.settings, "default_country", "in")
         params = {
@@ -263,20 +239,20 @@ class SerpApiService(BaseProductProvider):
         except httpx.HTTPStatusError as exc:
             status_code = exc.response.status_code
             if status_code in (401, 403):
-                logger.warning("SerpApi authentication error: Invalid API key (HTTP %s)", status_code)
+                logger.warning("SerpApi authentication error: SERPAPI_API_KEY rejected (HTTP %s)", status_code)
                 return ProviderSearchOutput(
                     provider_name=self.name,
-                    status="awaiting_api_configuration",
+                    status="auth_error",
                     products=[],
-                    notice="SerpApi authorization failed: SERPAPI_API_KEY is invalid or unauthorized.",
+                    notice=f"SerpApi authentication failed (HTTP {status_code}): configured SERPAPI_API_KEY was rejected or is invalid.",
                 )
             if status_code == 429:
                 logger.warning("SerpApi search rate limit reached (HTTP 429)")
                 return ProviderSearchOutput(
                     provider_name=self.name,
-                    status="error_fallback",
+                    status="rate_limited",
                     products=[],
-                    notice="SerpApi rate limit or monthly search quota reached.",
+                    notice="SerpApi rate limit or monthly search quota reached (HTTP 429).",
                 )
             logger.warning("SerpApi HTTP error (%s): %s", status_code, exc)
             return ProviderSearchOutput(
@@ -312,7 +288,9 @@ class SerpApiService(BaseProductProvider):
             )
 
         grouped_by_variant: Dict[str, NormalizedProduct] = {}
-        immersive_candidates: List[Dict[str, Any]] = []
+        approved_fallback_by_variant: Dict[str, NormalizedProduct] = {}
+        multi_source_candidates: List[Dict[str, Any]] = []
+        single_token_candidates: List[Dict[str, Any]] = []
         seen_candidate_titles = set()
 
         for row in shopping_results:
@@ -322,42 +300,54 @@ class SerpApiService(BaseProductProvider):
                 continue
 
             # Strictly exclude refurbished, renewed, and second-hand listings
-            if row.get("second_hand_condition") or _USED_OR_REFURB_RE.search(title):
+            if row.get("second_hand_condition") or _USED_OR_REFURB_RE.search(title) or is_refurbished_product(title):
                 continue
 
-            # Save top unique multi-source listings for immersive seller-offer fallback
+            # Strictly gate relevance before selecting immersive candidates (saves credits!)
+            if not matches_requested_product_type(
+                title, "", raw_query=clean_query or None, inferred_category=clean_cat or None
+            ):
+                continue
+
+            # Collect unique relevant candidates carrying an immersive_product_page_token
+            # (prioritize multiple_sources=True, fall back to token-only rows if fewer than 3).
             tok = row.get("immersive_product_page_token")
-            if tok and row.get("multiple_sources") and len(immersive_candidates) < 3:
+            if tok:
                 t_key = re.sub(r"\s+", " ", title.lower())
                 if t_key not in seen_candidate_titles:
                     seen_candidate_titles.add(t_key)
-                    immersive_candidates.append(
-                        {
-                            "token": tok,
-                            "title": title,
-                            "product_id": str(row.get("product_id") or _stable_id(title)),
-                            "thumbnail": row.get("thumbnail"),
-                            "rating": _extract_price(row.get("rating")),
-                            "reviews": row.get("reviews"),
-                            "category": category if category and category.lower() != "all" else "Electronics",
-                        }
-                    )
+                    cand_entry = {
+                        "token": tok,
+                        "title": title,
+                        "product_id": str(row.get("product_id") or _stable_id(title)),
+                        "thumbnail": row.get("thumbnail"),
+                        "rating": _extract_price(row.get("rating")),
+                        "reviews": row.get("reviews"),
+                        "category": infer_canonical_category(title, provider_category=None, fallback_category=clean_cat or "Electronics"),
+                        "raw_query": clean_query or None,
+                        "inferred_category": clean_cat or None,
+                    }
+                    if row.get("multiple_sources") and len(multi_source_candidates) < 3:
+                        multi_source_candidates.append(cand_entry)
+                    elif len(single_token_candidates) < 3:
+                        single_token_candidates.append(cand_entry)
 
             old_price = _extract_price(row.get("extracted_old_price") or row.get("old_price"))
             discount = None
             if old_price and old_price > price:
                 discount = round(((old_price - price) / old_price) * 100, 1)
 
-            # Store extraction & domain mapping
-            raw_source = row.get("source") or row.get("merchant", {}).get("name")
-            offer_url = row.get("product_link") or row.get("link") or "https://shopping.google.com"
-
-            # Strictly enforce SerpApi assigned store allocation:
-            # 1. Croma, 2. Reliance Digital, 3. Vijay Sales, 4. Myntra,
-            # 5. Meesho, 6. Nykaa, 7. Tata CLiQ, 8. JioMart
+            # Store extraction & domain mapping (rejects blocked resellers & unknown stores)
+            raw_source = row.get("source") or (row.get("merchant") or {}).get("name")
+            offer_url = row.get("product_link") or row.get("link") or ""
             canonical_store = normalize_approved_store(raw_source, url=offer_url)
-            if not canonical_store or canonical_store not in SERPAPI_STORE_SET:
-                # Exclude unassigned stores (e.g. Amazon/Flipkart which belong to DataBlue, or unapproved retailers)
+            if not canonical_store or canonical_store not in APPROVED_STORE_SET:
+                continue
+
+            # Only build a real offer when we have a valid http(s) URL (never invent URLs)
+            if not offer_url.startswith(("http://", "https://")):
+                offer_url = row.get("link") or ""
+            if not offer_url.startswith(("http://", "https://")):
                 continue
 
             try:
@@ -398,15 +388,15 @@ class SerpApiService(BaseProductProvider):
                 store_domain=store_domain,
             )
 
-            if variant_key in grouped_by_variant:
-                existing = grouped_by_variant[variant_key]
-                # Avoid duplicate offers for the exact same store
+            target_map = grouped_by_variant if canonical_store in SERPAPI_STORE_SET else approved_fallback_by_variant
+
+            if variant_key in target_map:
+                existing = target_map[variant_key]
                 existing_stores = [o.store_name.lower() for o in existing.offers]
                 if canonical_store.lower() not in existing_stores:
                     existing.offers.append(offer)
                     existing.offers.sort(key=lambda o: (o.current_price is None, o.current_price or 0.0))
                 else:
-                    # Update if lower price
                     for idx, o in enumerate(existing.offers):
                         if o.store_name.lower() == canonical_store.lower():
                             if price < (o.current_price or 0):
@@ -416,12 +406,16 @@ class SerpApiService(BaseProductProvider):
                 if not existing.image_url and image_url:
                     existing.image_url = image_url
             else:
-                grouped_by_variant[variant_key] = NormalizedProduct(
+                target_map[variant_key] = NormalizedProduct(
                     external_id=raw_ext_id,
                     source_provider=self.name,
                     title=title,
                     brand=brand,
-                    category=category if category and category.lower() != "all" else "Electronics",
+                    category=infer_canonical_category(
+                        title,
+                        provider_category=None,
+                        fallback_category=clean_cat or "Electronics",
+                    ),
                     description=row.get("snippet") or f"{title} available across verified Indian retailers.",
                     image_url=image_url,
                     specs_json=specs_dict,
@@ -430,6 +424,11 @@ class SerpApiService(BaseProductProvider):
                     offers=[offer],
                 )
 
+        # Save approved non-primary shopping results (e.g. Amazon/Flipkart) for zero-credit fallback
+        self._last_approved_shopping_fallback = list(approved_fallback_by_variant.values())
+        immersive_candidates = (multi_source_candidates + single_token_candidates)[:3]
+        self._last_immersive_candidates = immersive_candidates
+
         if grouped_by_variant:
             return ProviderSearchOutput(
                 provider_name=self.name,
@@ -437,10 +436,9 @@ class SerpApiService(BaseProductProvider):
                 products=list(grouped_by_variant.values()),
             )
 
-        # Fallback: Google Shopping India often surfaces only 1 reseller name in `source`
-        # (with `multiple_sources=True`) while direct approved-retailer offers live inside
-        # `google_immersive_product`. Fetch up to 3 unique candidates to avoid returning 0 results.
-        self._last_immersive_candidates = immersive_candidates
+        # Fallback: Google Shopping India often surfaces only reseller names in `source`
+        # while direct approved-retailer offers live inside `google_immersive_product`.
+        # Fetch up to 3 relevant unique candidates once and cache the payloads in memory.
         fallback_products = self.fetch_immersive_products(
             candidates=immersive_candidates,
             allow_all_approved=False,
@@ -463,40 +461,64 @@ class SerpApiService(BaseProductProvider):
         candidates: Optional[List[Dict[str, Any]]] = None,
         allow_all_approved: bool = False,
     ) -> List[NormalizedProduct]:
-        """Fetch genuine seller offers & specs via SerpApi google_immersive_product."""
+        """Fetch genuine seller offers & specs via SerpApi google_immersive_product.
+
+        Caches fetched JSON payloads in memory so a subsequent allow_all_approved=True
+        rescue call from ProductOrchestrator consumes ZERO extra SerpApi credits.
+        """
         if not self.is_configured():
-            return []
-        cand_list = candidates if candidates is not None else getattr(self, "_last_immersive_candidates", [])
-        if not cand_list:
             return []
 
         allowed_set = APPROVED_STORE_SET if allow_all_approved else SERPAPI_STORE_SET
         grouped: Dict[str, NormalizedProduct] = {}
 
-        for cand in cand_list[:3]:
-            token = cand.get("token")
-            if not token:
-                continue
-            try:
-                payload = self._get(
-                    {
-                        "engine": "google_immersive_product",
-                        "page_token": token,
-                        "api_key": self.api_key,
-                    }
-                )
-            except Exception as exc:
-                logger.warning("SerpApi immersive product lookup failed: %s", type(exc).__name__)
-                continue
+        # Reuse cached payloads when called without explicit candidates (0 extra API calls!)
+        cached_pairs = getattr(self, "_last_immersive_payloads", [])
+        if candidates is None and cached_pairs:
+            cand_payload_pairs = cached_pairs
+        else:
+            cand_list = candidates if candidates is not None else getattr(self, "_last_immersive_candidates", [])
+            if not cand_list:
+                # Fall back to any approved direct shopping results captured in search()
+                if allow_all_approved:
+                    return list(getattr(self, "_last_approved_shopping_fallback", []))
+                return []
+            cand_payload_pairs = []
+            for cand in cand_list[:3]:
+                token = cand.get("token")
+                if not token:
+                    continue
+                try:
+                    payload = self._get(
+                        {
+                            "engine": "google_immersive_product",
+                            "page_token": token,
+                            "api_key": self.api_key,
+                        }
+                    )
+                    cand_payload_pairs.append((cand, payload))
+                except Exception as exc:
+                    logger.warning("SerpApi immersive product lookup failed: %s", type(exc).__name__)
+                    continue
+            self._last_immersive_payloads = cand_payload_pairs
 
+        for cand, payload in cand_payload_pairs:
             pr = payload.get("product_results") or {}
             stores = pr.get("stores") or []
             if not stores:
                 continue
 
             title = (pr.get("title") or cand.get("title") or "").strip()
-            if not title or _USED_OR_REFURB_RE.search(title):
+            if not title or _USED_OR_REFURB_RE.search(title) or is_refurbished_product(title):
                 continue
+            if not matches_requested_product_type(
+                title,
+                cand.get("category") or "",
+                raw_query=cand.get("raw_query"),
+                inferred_category=cand.get("inferred_category"),
+            ):
+                continue
+
             brand = (pr.get("brand") or "").strip() or _guess_brand(title)
             variant_key = _extract_variant_key(title, brand)
 
@@ -519,12 +541,16 @@ class SerpApiService(BaseProductProvider):
             if pr.get("price_range"):
                 specs_dict["price_range"] = str(pr["price_range"])
 
-            offers: List[NormalizedOffer] = []
-            seen_stores = set()
+            offer_by_store: Dict[str, NormalizedOffer] = {}
             for st in stores:
                 raw_name = st.get("name")
                 offer_url = st.get("link") or ""
                 if not offer_url.startswith(("http://", "https://")):
+                    continue
+                # Reject refurbished/used merchant listings inside immersive stores
+                st_title = str(st.get("title") or "")
+                st_cond = str(st.get("condition") or st.get("second_hand") or st.get("tag") or "")
+                if _USED_OR_REFURB_RE.search(st_title) or is_refurbished_product(st_title) or _USED_OR_REFURB_RE.search(st_cond):
                     continue
                 canonical = normalize_approved_store(raw_name, url=offer_url)
                 if not canonical or canonical not in allowed_set:
@@ -537,11 +563,6 @@ class SerpApiService(BaseProductProvider):
                 if orig_price and orig_price > price:
                     discount = round(((orig_price - price) / orig_price) * 100, 1)
 
-                store_key = canonical.lower()
-                if store_key in seen_stores:
-                    continue
-                seen_stores.add(store_key)
-
                 try:
                     domain = urlparse(offer_url).netloc
                 except Exception:
@@ -551,32 +572,37 @@ class SerpApiService(BaseProductProvider):
                 if isinstance(st.get("details_and_offers"), list) and st["details_and_offers"]:
                     shipping = str(st["details_and_offers"][0])[:160]
 
-                offers.append(
-                    NormalizedOffer(
-                        store_name=canonical,
-                        current_price=price,
-                        original_price=orig_price,
-                        discount_percent=discount,
-                        currency=self.settings.default_currency,
-                        delivery_info=shipping,
-                        availability="In Stock",
-                        product_url=offer_url,
-                        rating=_extract_price(st.get("rating")) or rating,
-                        store_domain=domain,
-                    )
+                new_offer = NormalizedOffer(
+                    store_name=canonical,
+                    current_price=price,
+                    original_price=orig_price,
+                    discount_percent=discount,
+                    currency=self.settings.default_currency,
+                    delivery_info=shipping,
+                    availability="In Stock",
+                    product_url=offer_url,
+                    rating=_extract_price(st.get("rating")) or rating,
+                    store_domain=domain,
                 )
+                store_key = canonical.lower()
+                if store_key not in offer_by_store or price < offer_by_store[store_key].current_price:
+                    offer_by_store[store_key] = new_offer
 
+            offers = list(offer_by_store.values())
             if not offers:
                 continue
             offers.sort(key=lambda o: (o.current_price is None, o.current_price or 0.0))
 
             if variant_key in grouped:
                 existing = grouped[variant_key]
-                existing_store_names = {o.store_name.lower() for o in existing.offers}
+                existing_map = {o.store_name.lower(): idx for idx, o in enumerate(existing.offers)}
                 for off in offers:
-                    if off.store_name.lower() not in existing_store_names:
+                    sk = off.store_name.lower()
+                    if sk not in existing_map:
                         existing.offers.append(off)
-                        existing_store_names.add(off.store_name.lower())
+                        existing_map[sk] = len(existing.offers) - 1
+                    elif off.current_price < existing.offers[existing_map[sk]].current_price:
+                        existing.offers[existing_map[sk]] = off
                 existing.offers.sort(key=lambda o: (o.current_price is None, o.current_price or 0.0))
                 if not existing.image_url and image_url:
                     existing.image_url = image_url
@@ -587,7 +613,7 @@ class SerpApiService(BaseProductProvider):
                     source_provider=self.name,
                     title=title,
                     brand=brand,
-                    category=cand.get("category") or "Electronics",
+                    category=infer_canonical_category(title, provider_category=None, fallback_category=cand.get("category") or "Electronics"),
                     description=str(desc)[:1000],
                     image_url=image_url,
                     specs_json=specs_dict,
@@ -595,6 +621,24 @@ class SerpApiService(BaseProductProvider):
                     review_count=review_count,
                     offers=offers,
                 )
+
+        # Merge in zero-credit direct approved shopping results when rescuing across all approved stores
+        if allow_all_approved:
+            for fb_prod in getattr(self, "_last_approved_shopping_fallback", []):
+                vk = _extract_variant_key(fb_prod.title, fb_prod.brand)
+                if vk in grouped:
+                    existing = grouped[vk]
+                    existing_map = {o.store_name.lower(): idx for idx, o in enumerate(existing.offers)}
+                    for off in fb_prod.offers:
+                        sk = off.store_name.lower()
+                        if sk not in existing_map:
+                            existing.offers.append(off)
+                            existing_map[sk] = len(existing.offers) - 1
+                        elif off.current_price < existing.offers[existing_map[sk]].current_price:
+                            existing.offers[existing_map[sk]] = off
+                    existing.offers.sort(key=lambda o: (o.current_price is None, o.current_price or 0.0))
+                else:
+                    grouped[vk] = fb_prod
 
         return list(grouped.values())
 

@@ -30,6 +30,13 @@ from services.providers import (
     DataBlueService,
 )
 from services.search_nlp import parse_shopping_query
+from utils.product_filters import (
+    compute_canonical_variant_key,
+    infer_canonical_category,
+    is_refurbished_product,
+    matches_requested_product_type,
+    normalize_category_name,
+)
 from utils.store_allowlist import normalize_approved_store, is_approved_store, APPROVED_STORES
 
 
@@ -121,12 +128,37 @@ def upsert_external_product(
         if min_interval_minutes is not None
         else get_settings().price_snapshot_min_interval_minutes
     )
+    v_key = compute_canonical_variant_key(item.title, item.brand)
+    merged_specs = dict(item.specs_json or {})
+    merged_specs.setdefault("variant_key", v_key)
+
     product = db.scalar(
         select(Product).where(
             Product.source_provider == item.source_provider,
             Product.external_id == item.external_id,
         )
     )
+    # Cross-store / cross-provider canonical variant merge:
+    # When external_id differs (e.g. Amazon ASIN vs Flipkart PID vs SerpApi product_id),
+    # merge offers into an existing non-seed product ONLY if the canonical variant key matches
+    # (same brand, model, tier, storage/capacity, and color).
+    if not product and v_key and "::" in v_key:
+        same_brand_rows = list(
+            db.scalars(
+                select(Product).where(
+                    Product.is_reference_seed.is_(False),
+                    Product.brand.ilike(item.brand[:120]),
+                )
+            ).all()
+        )
+        for cand in same_brand_rows:
+            cand_key = (cand.specs_json or {}).get("variant_key") if isinstance(cand.specs_json, dict) else None
+            if not cand_key:
+                cand_key = compute_canonical_variant_key(cand.title, cand.brand)
+            if cand_key == v_key:
+                product = cand
+                break
+
     base_slug = _slugify(f"{item.source_provider}-{item.external_id}-{item.title[:48]}")
 
     if not product:
@@ -145,7 +177,7 @@ def upsert_external_product(
             category=item.category[:80],
             description=item.description,
             image_url=item.image_url,
-            specs_json=item.specs_json or {},
+            specs_json=merged_specs,
             rating=item.rating,
             review_count=item.review_count,
             is_reference_seed=False,
@@ -154,9 +186,17 @@ def upsert_external_product(
         db.flush()
     else:
         product.rating = item.rating if item.rating is not None else product.rating
-        product.review_count = item.review_count or product.review_count
-        if item.image_url:
+        product.review_count = max(product.review_count or 0, item.review_count or 0)
+        if item.image_url and not product.image_url:
             product.image_url = item.image_url
+        if isinstance(product.specs_json, dict):
+            updated_specs = dict(product.specs_json)
+            for k, v in merged_specs.items():
+                if k not in updated_specs or not updated_specs[k]:
+                    updated_specs[k] = v
+            product.specs_json = updated_specs
+        else:
+            product.specs_json = merged_specs
         product.updated_at = now
         db.flush()
 
@@ -322,10 +362,11 @@ def universal_search(
             ),
         )
 
-    eff_cat = category if (category and category.lower() != "all") else parsed.inferred_category
+    raw_eff_cat = category if (category and category.lower() != "all") else parsed.inferred_category
+    eff_cat = normalize_category_name(raw_eff_cat)
     eff_min = min_price if min_price is not None else parsed.inferred_min_price
     eff_max = max_price if max_price is not None else parsed.inferred_max_price
-    eff_q = " ".join(parsed.keywords) if parsed.keywords else (q or "")
+    eff_q = " ".join(parsed.keywords) if parsed.keywords else (q or "").strip()
 
     # Check PostgreSQL cache for recently synchronized results from this provider
     from datetime import timedelta
@@ -364,7 +405,7 @@ def universal_search(
                 return cached_search
 
     ext_out = provider.search(
-        query=eff_q,
+        query=eff_q or (eff_cat or ""),
         category=eff_cat,
         min_price=eff_min,
         max_price=eff_max,
@@ -392,6 +433,13 @@ def universal_search(
 
     persisted_ids: list[int] = []
     for item in ext_out.products:
+        if is_refurbished_product(item.title):
+            continue
+        if not matches_requested_product_type(
+            item.title, item.category, raw_query=q, inferred_category=eff_cat, specs_json=item.specs_json
+        ):
+            continue
+        item.category = infer_canonical_category(item.title, item.category, eff_cat)
         prod = upsert_external_product(db, item)
         persisted_ids.append(prod.id)
 

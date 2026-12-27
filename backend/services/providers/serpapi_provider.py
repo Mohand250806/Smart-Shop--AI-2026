@@ -242,20 +242,20 @@ class SerpApiProductProvider(BaseProductProvider):
         except httpx.HTTPStatusError as exc:
             status_code = exc.response.status_code
             if status_code in (401, 403):
-                logger.warning("SerpApi authentication error: Invalid API key (HTTP %s)", status_code)
+                logger.warning("SerpApi authentication error: SERPAPI_API_KEY rejected (HTTP %s)", status_code)
                 return ProviderSearchOutput(
                     provider_name=self.name,
-                    status="awaiting_api_configuration",
+                    status="auth_error",
                     products=[],
-                    notice="SerpApi authorization failed: SERPAPI_API_KEY is invalid or unauthorized. Operating on PostgreSQL database catalog.",
+                    notice=f"SerpApi authentication failed (HTTP {status_code}): configured SERPAPI_API_KEY was rejected or is invalid. Operating on PostgreSQL database catalog.",
                 )
             if status_code == 429:
                 logger.warning("SerpApi search rate limit reached (HTTP 429)")
                 return ProviderSearchOutput(
                     provider_name=self.name,
-                    status="error_fallback",
+                    status="rate_limited",
                     products=[],
-                    notice="SerpApi rate limit or monthly search quota reached. Operating safely on PostgreSQL database catalog.",
+                    notice="SerpApi rate limit or monthly search quota reached (HTTP 429). Operating safely on PostgreSQL database catalog.",
                 )
             logger.warning("SerpApi HTTP error (%s): %s", status_code, exc)
             return ProviderSearchOutput(

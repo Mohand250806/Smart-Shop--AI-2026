@@ -27,6 +27,13 @@ from schemas.product import (
     StoreComparisonResponse,
 )
 from services.search_nlp import ParsedSearchQuery, parse_shopping_query
+from utils.product_filters import (
+    compute_canonical_variant_key,
+    compute_model_variant_match_score,
+    is_refurbished_product,
+    matches_requested_product_type,
+    normalize_category_name,
+)
 from utils.store_allowlist import normalize_approved_store, is_approved_store, APPROVED_STORES
 
 
@@ -53,15 +60,26 @@ OFFER_CATEGORY_ALIASES = {
 }
 
 CATEGORY_SEARCH_ALIASES = {
-    "mobiles": ["smartphones", "mobiles", "mobile phones", "mobile", "smart phones"],
-    "smartphones": ["smartphones", "mobiles", "mobile phones", "mobile", "smart phones"],
+    "mobiles": ["smartphones", "mobiles", "mobile phones", "mobile", "smart phones", "handset", "handsets"],
+    "smartphones": ["smartphones", "mobiles", "mobile phones", "mobile", "smart phones", "handset", "handsets"],
     "electronics": ["electronics", "televisions", "headphones", "audio", "cameras"],
     "laptops": ["laptops", "laptop", "computers", "notebooks"],
+    "desktops": ["desktops", "desktop", "desktop computers", "all in one pc", "mini pc", "gaming pc"],
+    "tablets": ["tablets", "tablet", "ipad", "ipads"],
     "fashion": ["fashion", "fashion products", "clothing", "apparel"],
     "fashion products": ["fashion", "fashion products", "clothing", "apparel"],
-    "home appliances": ["home appliances", "refrigerators", "washing machines", "appliances"],
-    "refrigerators": ["refrigerators", "home appliances"],
-    "washing machines": ["washing machines", "home appliances"],
+    "shoes": ["shoes", "shoe", "sneakers", "footwear", "fashion products", "fashion"],
+    "clothing": ["clothing", "clothes", "apparel", "fashion products", "fashion"],
+    "home appliances": ["home appliances", "refrigerators", "washing machines", "air conditioners", "kitchen appliances", "appliances"],
+    "refrigerators": ["refrigerators", "refrigerator", "fridge", "fridges"],
+    "washing machines": ["washing machines", "washing machine", "washer", "washers"],
+    "air conditioners": ["air conditioners", "air conditioner", "ac", "split ac", "window ac"],
+    "kitchen appliances": ["kitchen appliances", "kitchen appliance", "kitchen"],
+    "televisions": ["televisions", "television", "tv", "tvs", "smart tv"],
+    "headphones": ["headphones", "headphone", "earphones", "audio"],
+    "earbuds": ["earbuds", "earbud", "tws", "airpods", "headphones", "audio"],
+    "smartwatches": ["smartwatches", "smartwatch", "smart watch", "smart watches", "wearables"],
+    "cameras": ["cameras", "camera", "dslr", "mirrorless"],
     "furniture": ["furniture", "tables", "chairs", "desks"],
     "beauty": ["beauty", "beauty products", "cosmetics", "skincare"],
     "beauty products": ["beauty", "beauty products", "cosmetics", "skincare"],
@@ -74,6 +92,26 @@ CATEGORY_SEARCH_ALIASES = {
     "toys": ["toys & baby", "toys", "baby", "other products"],
     "automotive": ["automotive", "automotive products", "car accessories"],
     "automotive products": ["automotive", "automotive products", "car accessories"],
+}
+
+# Parent/broad DB buckets that may contain legacy mislabeled items of a strict child category.
+# Any row pulled via these candidate buckets MUST pass matches_requested_product_type().
+_STRICT_CANDIDATE_PARENT_CATEGORIES = {
+    "washing machines": ["home appliances", "appliances", "electronics", "general"],
+    "refrigerators": ["home appliances", "appliances", "electronics", "general"],
+    "air conditioners": ["home appliances", "appliances", "electronics", "general"],
+    "kitchen appliances": ["home appliances", "appliances", "electronics", "general"],
+    "televisions": ["electronics", "home appliances", "general"],
+    "headphones": ["electronics", "audio", "general"],
+    "earbuds": ["electronics", "audio", "headphones", "general"],
+    "smartwatches": ["electronics", "wearables", "general"],
+    "cameras": ["electronics", "general"],
+    "smartphones": ["handset", "handsets", "electronics", "general"],
+    "tablets": ["electronics", "general"],
+    "desktops": ["electronics", "computers", "general"],
+    "laptops": ["electronics", "computers", "general"],
+    "shoes": ["fashion", "fashion products", "footwear", "sports products", "general"],
+    "clothing": ["fashion", "fashion products", "apparel", "general"],
 }
 
 
@@ -146,19 +184,21 @@ def _summarize_product(product: Product) -> ProductSummaryResponse:
 
 
 def _compute_relevance_score(item: ProductSummaryResponse, keywords: List[str], raw_q: str) -> tuple:
-    """Rank products by title/brand/category/specs keyword match, then rating & reviews."""
+    """Rank products by exact model/variant match, title/brand/category/specs match, then rating & reviews."""
     title_l = item.title.lower()
     brand_l = item.brand.lower()
     cat_l = item.category.lower()
     specs_l = json.dumps(item.specs_json or {}).lower()
     desc_l = (item.description or "").lower()
 
-    score = 0
+    score = compute_model_variant_match_score(item.title, raw_q)
     if raw_q and raw_q.lower() in title_l:
         score += 50
     for kw in keywords:
-        if kw in title_l:
-            score += 20
+        if re.search(rf"\b{re.escape(kw)}\b", title_l):
+            score += 22
+        elif kw in title_l:
+            score += 14
         if kw in brand_l:
             score += 15
         if kw in cat_l:
@@ -167,6 +207,91 @@ def _compute_relevance_score(item: ProductSummaryResponse, keywords: List[str], 
             score += 6
 
     return (-score, -(item.rating or 0.0), -item.review_count)
+
+
+def _deduplicate_exact_variant_summaries(products: List[Product]) -> List[ProductSummaryResponse]:
+    """Build ProductSummaryResponse items while consolidating duplicate DB rows that represent
+    the *exact same* canonical product variant across different stores.
+
+    Never merges distinct storage sizes, model tiers, capacities, or colors, and never
+    invents merchant offers or prices.
+    """
+    by_variant: dict[str, tuple[Product, dict[str, tuple[ProductPrice, str]]]] = {}
+    ordered_keys: List[str] = []
+
+    for prod in products:
+        approved_prices: List[tuple[ProductPrice, str]] = []
+        for p in prod.prices:
+            raw_name = p.store.name if p.store else None
+            canonical = normalize_approved_store(raw_name, url=p.product_url)
+            if canonical and p.current_price is not None and p.current_price >= 1.0:
+                approved_prices.append((p, canonical))
+        if not approved_prices:
+            continue
+
+        stored_key = (prod.specs_json or {}).get("variant_key") if isinstance(prod.specs_json, dict) else None
+        v_key = str(stored_key).strip().lower() if stored_key else compute_canonical_variant_key(prod.title, prod.brand)
+
+        # Only merge rows with a sufficiently specific key (must include model + non-empty key)
+        if not v_key or v_key.count("::") < 1:
+            v_key = f"id::{prod.id}"
+
+        if v_key not in by_variant:
+            store_map: dict[str, tuple[ProductPrice, str]] = {}
+            for p, canonical in approved_prices:
+                sk = canonical.lower()
+                if sk not in store_map or p.current_price < store_map[sk][0].current_price:
+                    store_map[sk] = (p, canonical)
+            by_variant[v_key] = (prod, store_map)
+            ordered_keys.append(v_key)
+        else:
+            primary_prod, store_map = by_variant[v_key]
+            for p, canonical in approved_prices:
+                sk = canonical.lower()
+                if sk not in store_map or p.current_price < store_map[sk][0].current_price:
+                    store_map[sk] = (p, canonical)
+            # Prefer richer record (more specs / image / rating) as primary metadata
+            if (not primary_prod.image_url and prod.image_url) or (
+                len(prod.specs_json or {}) > len(primary_prod.specs_json or {})
+            ):
+                by_variant[v_key] = (prod, store_map)
+
+    summaries: List[ProductSummaryResponse] = []
+    for key in ordered_keys:
+        prod, store_map = by_variant[key]
+        approved_prices = sorted(store_map.values(), key=lambda pair: pair[0].current_price)
+        lowest, lowest_store_name = approved_prices[0]
+        highest, _ = approved_prices[-1]
+        summaries.append(
+            ProductSummaryResponse(
+                id=prod.id,
+                external_id=prod.external_id,
+                source_provider=prod.source_provider,
+                title=prod.title,
+                slug=prod.slug,
+                brand=prod.brand,
+                category=prod.category,
+                description=prod.description,
+                image_url=prod.image_url,
+                specs_json=prod.specs_json or {},
+                rating=prod.rating,
+                review_count=prod.review_count,
+                is_reference_seed=prod.is_reference_seed,
+                lowest_price=lowest.current_price,
+                highest_price=highest.current_price,
+                currency=lowest.currency,
+                store_count=len(approved_prices),
+                lowest_store_name=lowest_store_name,
+                lowest_product_url=sanitize_http_url(lowest.product_url),
+                discount_percent=lowest.discount_percent,
+            )
+        )
+    return summaries
+
+
+def _normalize_unit_spacing(text: str) -> str:
+    """Collapse spaces between numbers and storage/capacity units (e.g. '256 GB' -> '256gb')."""
+    return re.sub(r"\b(\d+)\s*(gb|tb|mb|mah|hz|kg|l)\b", r"\1\2", (text or "").lower())
 
 
 def search_database_products(
@@ -189,8 +314,9 @@ def search_database_products(
     """Query PostgreSQL products with NL query understanding, filtering, and sorting."""
     parsed_q = parsed or parse_shopping_query(q)
 
-    # Explicit UI filters take priority over NL-inferred filters
-    eff_category = category if (category and category.strip().lower() != "all") else parsed_q.inferred_category
+    # Explicit UI filters take priority over NL-inferred filters (normalize aliases/casing/spaces)
+    raw_eff_category = category if (category and category.strip().lower() != "all") else parsed_q.inferred_category
+    eff_category = normalize_category_name(raw_eff_category)
     eff_brand = brand if (brand and brand.strip().lower() != "all") else parsed_q.inferred_brand
     eff_min_price = min_price if min_price is not None else parsed_q.inferred_min_price
     eff_max_price = max_price if max_price is not None else parsed_q.inferred_max_price
@@ -200,21 +326,16 @@ def search_database_products(
 
     if eff_category:
         norm_cat = eff_category.strip().lower()
-        if norm_cat in CATEGORY_SEARCH_ALIASES:
-            matched_cats = CATEGORY_SEARCH_ALIASES[norm_cat]
-            stmt = stmt.where(
-                or_(
-                    func.lower(Product.category).in_(matched_cats),
-                    func.lower(Product.category).ilike(f"%{norm_cat}%"),
-                )
+        exact_cats = list(CATEGORY_SEARCH_ALIASES.get(norm_cat, [norm_cat]))
+        # Include legacy broad parent buckets ONLY as candidates — every row is strictly
+        # validated by matches_requested_product_type() below before being returned.
+        candidate_cats = list(dict.fromkeys(exact_cats + _STRICT_CANDIDATE_PARENT_CATEGORIES.get(norm_cat, [])))
+        stmt = stmt.where(
+            or_(
+                func.lower(Product.category).in_(candidate_cats),
+                func.lower(Product.category).ilike(f"%{norm_cat}%"),
             )
-        else:
-            stmt = stmt.where(
-                or_(
-                    func.lower(Product.category) == norm_cat,
-                    func.lower(Product.category).ilike(f"%{norm_cat}%"),
-                )
-            )
+        )
 
     if eff_brand:
         stmt = stmt.where(func.lower(Product.brand) == eff_brand.strip().lower())
@@ -224,25 +345,32 @@ def search_database_products(
 
     if parsed_q.keywords:
         kw_clauses = []
-        for kw in parsed_q.keywords[:6]:
-            pattern = f"%{kw}%"
-            kw_clauses.extend(
-                [
-                    Product.title.ilike(pattern),
-                    Product.brand.ilike(pattern),
-                    Product.category.ilike(pattern),
-                    Product.description.ilike(pattern),
-                    cast(Product.specs_json, String).ilike(pattern),
-                ]
-            )
+        search_kws = [kw for kw in parsed_q.keywords if not (parsed_q.is_gaming_laptop and kw.lower() == "gaming")]
+        for kw in search_kws[:6]:
+            patterns = [f"%{kw}%"]
+            unit_m = re.match(r"^(\d+)(gb|tb|mb|mah|hz|kg)$", kw.lower())
+            if unit_m:
+                patterns.append(f"%{unit_m.group(1)} {unit_m.group(2)}%")
+            for pattern in patterns:
+                kw_clauses.extend(
+                    [
+                        Product.title.ilike(pattern),
+                        Product.brand.ilike(pattern),
+                        Product.category.ilike(pattern),
+                        Product.description.ilike(pattern),
+                        cast(Product.specs_json, String).ilike(pattern),
+                    ]
+                )
         if kw_clauses:
             stmt = stmt.where(or_(*kw_clauses))
 
     products = list(db.scalars(stmt).unique().all())
 
-    # Requirement 2 & 4: Keep only products that have at least one approved store listing
+    # Requirement 2 & 4: Keep only brand-new products with at least one approved store listing
     approved_products: List[Product] = []
     for prod in products:
+        if is_refurbished_product(prod.title):
+            continue
         has_approved = any(
             normalize_approved_store(p.store.name if p.store else None, url=p.product_url) is not None
             for p in prod.prices
@@ -266,30 +394,68 @@ def search_database_products(
         else:
             products = []
 
-    # Apply natural-language keyword matching across title, brand, category, description, and specs_json
-    if parsed_q.keywords:
+    # Apply natural-language keyword matching primarily against title/brand/category
+    # (prevents noisy description mentions or "16 GB RAM" from matching model numbers like "iPhone 16").
+    # For gaming-laptop queries, skip requiring literal word "gaming" in title since is_gaming_laptop_product()
+    # strictly checks RTX/GTX/LOQ/Legion/ROG/TUF/Nitro/Predator/Omen/Victus/144Hz/HX/HS.
+    effective_match_kws = [
+        _normalize_unit_spacing(kw)
+        for kw in parsed_q.keywords
+        if not (parsed_q.is_gaming_laptop and kw.lower() == "gaming")
+    ]
+    if effective_match_kws:
+        norm_keywords = effective_match_kws
         kw_filtered: List[Product] = []
+
+        def _kw_matches(kw: str, primary_text: str, full_text: str) -> bool:
+            if kw.isdigit():
+                # Standalone numeric model token ("16", "15", "25"): must not match "16 gb" or "15 inch"!
+                pat = rf"(?<!\w){re.escape(kw)}(?!\s*(?:gb|tb|mb|mah|mp|hz|w|kg|l|cm|mm|inch|\"|star|yrs?|years?|months?))\b"
+                return bool(re.search(pat, primary_text))
+            pat = rf"\b{re.escape(kw)}\b" if len(kw) <= 3 else re.escape(kw)
+            if re.search(pat, primary_text):
+                return True
+            # Allow spec keywords (e.g. rtx, amoled, snapdragon, ssd, 5g) to match specs_json
+            if len(kw) >= 2 and re.search(rf"\b{re.escape(kw)}\b", full_text):
+                return kw in {"rtx", "gtx", "ssd", "hdd", "ddr4", "ddr5", "amoled", "oled", "qled", "5g", "anc", "tws", "ips", "fhd", "uhd", "4k", "hdr", "snapdragon", "dimensity", "exynos", "ryzen", "intel", "m1", "m2", "m3", "m4", "inverter", "frost", "wifi", "bluetooth", "144hz", "120hz", "165hz"}
+            return False
+
         for prod in products:
-            haystack = " ".join(
-                [
-                    prod.title or "",
-                    prod.brand or "",
-                    prod.category or "",
-                    prod.description or "",
-                    json.dumps(prod.specs_json or {}),
-                ]
-            ).lower()
-            if all(re.search(re.escape(kw), haystack) for kw in parsed_q.keywords):
+            primary_hay = _normalize_unit_spacing(" ".join([prod.title or "", prod.brand or "", prod.category or ""]))
+            full_hay = _normalize_unit_spacing(f"{primary_hay} {json.dumps(prod.specs_json or {})}")
+            if all(_kw_matches(kw, primary_hay, full_hay) for kw in norm_keywords):
                 kw_filtered.append(prod)
-        # If strict AND returns empty for multi-word NL queries, fall back to any-keyword match
-        if not kw_filtered and len(parsed_q.keywords) > 1:
+        # Only relax multi-word AND to OR when NOT asking for a strict gaming-laptop, accessory,
+        # brand-locked query, or specific model/variant number.
+        has_model_number = any(re.search(r"\d", kw) for kw in norm_keywords)
+        if (
+            not kw_filtered
+            and len(norm_keywords) > 1
+            and not parsed_q.is_gaming_laptop
+            and not parsed_q.requested_accessory
+            and not has_model_number
+            and not eff_brand
+        ):
             for prod in products:
-                haystack = " ".join(
-                    [prod.title or "", prod.brand or "", prod.description or "", json.dumps(prod.specs_json or {})]
-                ).lower()
-                if any(kw in haystack for kw in parsed_q.keywords):
+                primary_hay = _normalize_unit_spacing(" ".join([prod.title or "", prod.brand or "", prod.category or ""]))
+                full_hay = _normalize_unit_spacing(f"{primary_hay} {json.dumps(prod.specs_json or {})}")
+                if any(_kw_matches(kw, primary_hay, full_hay) for kw in norm_keywords):
                     kw_filtered.append(prod)
         products = kw_filtered
+
+    # Strict product-type & accessory gate (prevents laptop bags/stands on laptop searches,
+    # mice/controllers on gaming laptop searches, and cases/chargers on phone searches).
+    if q or eff_category:
+        products = [
+            prod for prod in products
+            if matches_requested_product_type(
+                prod.title,
+                prod.category,
+                raw_query=q,
+                inferred_category=eff_category,
+                specs_json=prod.specs_json,
+            )
+        ]
 
     # Filter by lowest available approved store price
     if eff_min_price is not None or eff_max_price is not None:
@@ -310,7 +476,7 @@ def search_database_products(
             price_filtered.append(prod)
         products = price_filtered
 
-    summaries = [_summarize_product(p) for p in products]
+    summaries = _deduplicate_exact_variant_summaries(products)
 
     if sort_by == "price_asc":
         summaries.sort(key=lambda item: (item.lowest_price is None, item.lowest_price or 0.0))
@@ -329,7 +495,12 @@ def search_database_products(
     paged_items = summaries[start:end]
 
     notice = override_notice
-    if total == 0 and not notice:
+    if total == 0 and eff_category and not notice:
+        notice = (
+            f"No matching products found in the '{eff_category}' category. "
+            "Try another category or broader filters."
+        )
+    elif total == 0 and not notice:
         notice = (
             "No products matched your filters in the database catalog. "
             "Try broader keywords or configure an external product data provider."
@@ -517,7 +688,9 @@ def list_brands(db: Session, category: Optional[str] = None) -> List[str]:
     """Return distinct valid product brands optionally scoped to a category."""
     stmt = select(Product.brand).distinct()
     if category and category.strip().lower() != "all":
-        stmt = stmt.where(func.lower(Product.category) == category.strip().lower())
+        norm_cat = (normalize_category_name(category) or category).strip().lower()
+        matched_cats = CATEGORY_SEARCH_ALIASES.get(norm_cat, [norm_cat])
+        stmt = stmt.where(func.lower(Product.category).in_(matched_cats))
     rows = db.scalars(stmt.order_by(asc(Product.brand))).all()
 
     cleaned: List[str] = []

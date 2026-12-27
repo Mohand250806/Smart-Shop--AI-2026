@@ -67,6 +67,14 @@ from services.providers.base import (
 from services.serpapi_service import SerpApiService
 from services.datablue_service import DataBlueService
 from services.search_nlp import parse_shopping_query
+from utils.product_filters import (
+    compute_canonical_variant_key,
+    compute_model_variant_match_score,
+    infer_canonical_category,
+    is_refurbished_product,
+    matches_requested_product_type,
+    normalize_category_name,
+)
 from utils.store_allowlist import (
     APPROVED_STORES,
     APPROVED_STORE_SET,
@@ -84,53 +92,8 @@ logger = logging.getLogger("smart_shop.services.orchestrator")
 
 
 def _extract_variant_key(title: str, brand: str) -> str:
-    """
-    Extract a unique variant key based on Brand, Core Model, Storage, Capacity, and Color.
-    Ensures that identical products across SerpApi and DataBlue merge into a unified comparison,
-    while distinct variants (e.g. S25 128GB vs 256GB, 253L vs 324L refrigerator) remain separate.
-    """
-    clean = (title or "").lower()
-
-    # 1. Storage extraction (e.g. 32gb, 64gb, 128gb, 256gb, 512gb, 1tb)
-    storage_match = re.search(r"\b(32\s*gb|64\s*gb|128\s*gb|256\s*gb|512\s*gb|1\s*tb|2\s*tb)\b", clean)
-    storage = storage_match.group(1).replace(" ", "") if storage_match else ""
-
-    # Capacity / Size extraction (e.g. 253L, 324L, 7kg, 8kg, 55inch, 65inch)
-    capacity_match = re.search(r"\b(\d+\s*(?:l|litre|litres|kg|inch|cm))\b", clean)
-    capacity = capacity_match.group(1).replace(" ", "") if capacity_match else ""
-
-    # 2. Color extraction
-    color_candidates = [
-        "titanium black", "titanium gray", "titanium grey", "titanium violet", "titanium yellow",
-        "natural titanium", "desert titanium", "white titanium", "black titanium",
-        "phantom black", "phantom titanium", "midnight", "starlight", "space black",
-        "space gray", "space grey", "silver", "gold", "blue", "green", "red", "purple",
-        "white", "black", "navy", "mint", "yellow"
-    ]
-    color = ""
-    for c in color_candidates:
-        if re.search(rf"\b{re.escape(c)}\b", clean):
-            color = c.replace(" ", "-").replace("grey", "gray")
-            break
-
-    # 3. Clean core product title
-    core_clean = re.sub(r"\b\d+\s*(?:gb|tb)\s*(?:ram)?\b", " ", clean)
-    core_clean = re.sub(r"\b\d+\s*(?:l|litre|litres|kg|inch|cm)\b", " ", core_clean)
-    for c in color_candidates:
-        core_clean = re.sub(rf"\b{re.escape(c)}\b", " ", core_clean)
-    core_clean = re.sub(r"[^\w\s-]", " ", core_clean)
-
-    stopwords = {
-        "online", "best", "price", "buy", "at", "on", "in", "india", "free", "shipping",
-        "delivery", "offer", "discount", "sale", "new", "deal", "cheap", "original",
-        "genuine", "latest", "with", "for", "and", "5g", "4g", "lte", "smartphone",
-        "mobile", "phone", "storage", "ram", "rom", "official", "warranty"
-    }
-    words = [w for w in core_clean.split() if w not in stopwords and len(w) > 1]
-    core = "-".join(words[:4])
-    clean_brand = (brand or "generic").lower()
-
-    return f"{clean_brand}::{core}::{storage}::{capacity}::{color}".strip(":")
+    """Delegate to the shared canonical variant key builder across all layers."""
+    return compute_canonical_variant_key(title, brand)
 
 
 def _merge_product_offers(
@@ -211,10 +174,11 @@ class ProductOrchestrator:
         with PostgreSQL caching and graceful failure resilience.
         """
         parsed = parse_shopping_query(q)
-        eff_cat = category if (category and category.lower() != "all") else parsed.inferred_category
+        raw_eff_cat = category if (category and category.lower() != "all") else parsed.inferred_category
+        eff_cat = normalize_category_name(raw_eff_cat)
         eff_min = min_price if min_price is not None else parsed.inferred_min_price
         eff_max = max_price if max_price is not None else parsed.inferred_max_price
-        eff_q = " ".join(parsed.keywords) if parsed.keywords else (q or "")
+        eff_q = " ".join(parsed.keywords) if parsed.keywords else (q or "").strip()
 
         now = datetime.now(timezone.utc)
         cache_window = getattr(self.settings, "offer_refresh_interval_minutes", 120)
@@ -288,7 +252,7 @@ class ProductOrchestrator:
                 return "awaiting_api_configuration", []
             try:
                 out = self.serpapi_service.search(
-                    query=eff_q,
+                    query=eff_q or (eff_cat or ""),
                     category=eff_cat,
                     min_price=eff_min,
                     max_price=eff_max,
@@ -304,7 +268,7 @@ class ProductOrchestrator:
                 return "awaiting_api_configuration", []
             try:
                 out = self.datablue_service.search(
-                    query=eff_q,
+                    query=eff_q or (eff_cat or ""),
                     category=eff_cat,
                     store=store,
                     min_price=eff_min,
@@ -367,14 +331,22 @@ class ProductOrchestrator:
             diag_parts = []
             if datablue_status == "insufficient_credits":
                 diag_parts.append("DataBlue API credits exhausted (HTTP 402)")
+            elif datablue_status == "auth_error":
+                diag_parts.append("DataBlue authentication failed (HTTP 401/403)")
             elif datablue_status == "awaiting_api_configuration":
-                diag_parts.append("DataBlue API key missing or invalid")
-            elif datablue_status in ("rate_limited", "error_fallback"):
-                diag_parts.append(f"DataBlue unavailable ({datablue_status})")
-            if serpapi_status == "awaiting_api_configuration":
-                diag_parts.append("SerpApi key missing or invalid")
+                diag_parts.append("DataBlue API key not configured")
+            elif datablue_status == "rate_limited":
+                diag_parts.append("DataBlue rate limit reached (HTTP 429)")
+            elif datablue_status == "error_fallback":
+                diag_parts.append("DataBlue request failed")
+            if serpapi_status == "auth_error":
+                diag_parts.append("SerpApi authentication failed (HTTP 401/403): SERPAPI_API_KEY rejected")
+            elif serpapi_status == "awaiting_api_configuration":
+                diag_parts.append("SerpApi key not configured")
+            elif serpapi_status == "rate_limited":
+                diag_parts.append("SerpApi rate limit or quota reached (HTTP 429)")
             elif serpapi_status == "error_fallback":
-                diag_parts.append("SerpApi request failed or quota reached")
+                diag_parts.append("SerpApi request failed")
             fallback_notice = (
                 f"Live search unavailable ({'; '.join(diag_parts)}). Operating safely on verified PostgreSQL database catalog."
                 if diag_parts
@@ -405,6 +377,12 @@ class ProductOrchestrator:
 
         # 4a. Ingest SerpApi products (primary: 8 assigned stores; fallback: all 14 approved when DataBlue unavailable)
         for prod in serpapi_products:
+            if is_refurbished_product(prod.title):
+                continue
+            if not matches_requested_product_type(
+                prod.title, prod.category, raw_query=q, inferred_category=eff_cat, specs_json=prod.specs_json
+            ):
+                continue
             if used_immersive_fallback:
                 approved_offers = [
                     o for o in prod.offers
@@ -420,7 +398,11 @@ class ProductOrchestrator:
             if not approved_offers:
                 continue
             prod.offers = approved_offers
+            prod.category = infer_canonical_category(prod.title, prod.category, eff_cat)
             v_key = _extract_variant_key(prod.title, prod.brand)
+            if prod.specs_json is None:
+                prod.specs_json = {}
+            prod.specs_json["variant_key"] = v_key
             if v_key in variant_catalog:
                 variant_catalog[v_key] = _merge_product_offers(variant_catalog[v_key], prod)
             else:
@@ -428,6 +410,12 @@ class ProductOrchestrator:
 
         # 4b. Ingest DataBlue products (Assigned: Amazon, Flipkart, AJIO, BigBasket, Zepto, Blinkit)
         for prod in datablue_products:
+            if is_refurbished_product(prod.title):
+                continue
+            if not matches_requested_product_type(
+                prod.title, prod.category, raw_query=q, inferred_category=eff_cat, specs_json=prod.specs_json
+            ):
+                continue
             approved_offers = [
                 o for o in prod.offers
                 if is_datablue_assigned_store(o.store_name, url=o.product_url)
@@ -436,7 +424,11 @@ class ProductOrchestrator:
             if not approved_offers:
                 continue
             prod.offers = approved_offers
+            prod.category = infer_canonical_category(prod.title, prod.category, eff_cat)
             v_key = _extract_variant_key(prod.title, prod.brand)
+            if prod.specs_json is None:
+                prod.specs_json = {}
+            prod.specs_json["variant_key"] = v_key
             if v_key in variant_catalog:
                 variant_catalog[v_key] = _merge_product_offers(variant_catalog[v_key], prod)
             else:
@@ -467,6 +459,10 @@ class ProductOrchestrator:
             if not detail:
                 continue
             if not detail.lowest_store_name or not is_approved_store(detail.lowest_store_name):
+                continue
+            if not matches_requested_product_type(
+                detail.title, detail.category, raw_query=q, inferred_category=eff_cat, specs_json=detail.specs_json
+            ):
                 continue
             if target_store:
                 store_match = (detail.lowest_store_name == target_store) or any(
@@ -506,9 +502,9 @@ class ProductOrchestrator:
             )
 
         # -------------------------------------------------------------------------
-        # Step 7: Lowest Price & Criteria Sorting (Lowest Verified Price First)
+        # Step 7: Sorting — respect exact model/variant relevance, then price
         # -------------------------------------------------------------------------
-        if sort_by == "price_asc" or sort_by == "relevance":
+        if sort_by == "price_asc":
             summaries.sort(key=lambda i: (i.lowest_price is None, i.lowest_price or 0.0))
         elif sort_by == "price_desc":
             summaries.sort(key=lambda i: (i.lowest_price is None, -(i.lowest_price or 0.0)))
@@ -516,6 +512,14 @@ class ProductOrchestrator:
             summaries.sort(key=lambda i: -(i.discount_percent or 0.0))
         elif sort_by == "rating_desc":
             summaries.sort(key=lambda i: -(i.rating or 0.0))
+        else:
+            summaries.sort(
+                key=lambda i: (
+                    -compute_model_variant_match_score(i.title, q),
+                    i.lowest_price is None,
+                    i.lowest_price or 0.0,
+                )
+            )
 
         # Providers used indicator
         contributed_providers = []

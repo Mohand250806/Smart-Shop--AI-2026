@@ -49,9 +49,14 @@ Deliver comprehensive, structured, ChatGPT-style shopping buying guides:
    - Include verified store pricing in ₹ INR and Smart Shopping Scores.
    - Conclude with a decisive buying verdict and situational advice.
 
-Strict Rules:
-- Ground all prices, store names, and discounts in the provided verified catalog context (in ₹ INR).
-- Combine verified store pricing with accurate, real-world product knowledge (displays, cameras, processors, OS/ecosystem, battery life).
+Strict Rules (MANDATORY — NEVER VIOLATE):
+- Use ONLY the provided Verified SMARTSHOP Products JSON as your factual source for prices, discounts, ratings, store counts, availability, and specifications (battery, camera, processor, display, RAM, storage, software, reliability, performance).
+- NEVER invent, guess, or recall from memory any missing specification, battery capacity (mAh), camera resolution, processor name, original MRP, discount percentage, reliability claim, or warranty detail. If a specification is absent from JSON, say "not specified in the available listing data".
+- NEVER claim a product is "verified" unless present in the provided JSON data with a store offer.
+- NEVER declare a winner based solely on discount percentage. Weigh verified specifications, price, ratings, Smart Score, and store availability together.
+- NEVER recommend accessories (bags, backpacks, stands, cases, covers, mice, controllers, mouse pads) as alternatives or substitutes for a requested main product (laptop, gaming laptop, smartphone).
+- If a product has only 1 verified store offer, state honestly that only 1 verified store currently lists it. Never invent additional stores or prices.
+- If Verified SMARTSHOP Products JSON is empty, clearly state that matching products are currently unavailable in the verified catalog and do NOT fabricate alternatives or prices.
 - ZERO SUGGESTIONS: Do NOT include suggested follow-up questions, 'Try asking' prompts, quick-reply options, or example next queries anywhere in your response.
 - Clean Markdown: Use bold headers and clean bullet points.
 """
@@ -92,10 +97,18 @@ def _build_deterministic_fallback_reply(
         top = bundle.products[0]
         price_str = format_inr(top.lowest_price)
         store_str = f" on **{top.best_store}**" if top.best_store else ""
+        store_note = (
+            f" (only 1 verified store offer currently recorded)"
+            if len(top.stores) == 1
+            else f" (compared across {len(top.stores)} verified stores)"
+            if len(top.stores) > 1
+            else ""
+        )
         score_str = f" (Smart Score: **{top.smart_score_label}**)" if top.smart_score is not None else ""
         return (
-            f"Found **{len(bundle.products)}** verified match(es) in the SMARTSHOP catalog. "
-            f"Top pick: **{top.title}** starting at **{price_str}**{store_str}{score_str}."
+            f"Found **{len(bundle.products)}** matching listing(s) in the SMARTSHOP catalog. "
+            f"Top match: **{top.title}** starting at **{price_str}**{store_str}{store_note}{score_str}. "
+            f"Additional specs not listed on the card are unavailable in the current record."
         )
 
     if bundle.intent == "general":
@@ -106,8 +119,8 @@ def _build_deterministic_fallback_reply(
 
     note = f" ({error_reason})" if error_reason else ""
     return (
-        f"No matching products were found in the current SMARTSHOP catalog for **\"{message}\"**{note}. "
-        "Try broadening your search terms or budget."
+        f"Matching products for **\"{message}\"** are currently unavailable in the verified catalog{note}. "
+        "No accessories or unrelated items were substituted."
     )
 
 
@@ -157,15 +170,15 @@ def generate_gemini_reply(
             "category": p.category,
             "lowest_price_inr": p.lowest_price,
             "best_store": p.best_store,
+            "store_count": len(p.stores),
             "availability": p.availability,
             "status_label": p.status_label,
             "smart_score": p.smart_score_label,
             "discount_percent": p.discount_percent,
             "stores": [{"store": s.store, "price_inr": s.price, "availability": s.availability} for s in p.stores],
             "specs": p.specs,
+            "data_completeness": "complete" if len(p.specs) >= 3 else "limited (state missing specs as unspecified)",
             "price_insight": p.price_insight,
-            "condition": p.condition,
-            "warranty_info": p.warranty_info,
         }
         for p in bundle.products
     ]
@@ -184,19 +197,27 @@ def generate_gemini_reply(
 
     if bundle.intent == "compare":
         instructions = (
-            "Provide a complete, structured comparison and final recommendation following the 'Which one is better for what?' format. "
-            "Highlight 4 distinct strengths for each device with bullet points, factor in the verified store pricing, "
-            "and give a definitive winner verdict with situational advice. Do NOT output suggested follow-up questions."
+            "Provide a factual, structured comparison following the 'Which one is better for what?' format. "
+            "Use ONLY specs, prices, ratings, and store availability present in the JSON above. "
+            "State honestly if a spec is missing or if a product has only 1 verified store offer. "
+            "Do NOT pick a winner based solely on discount percentage, and do NOT output suggested follow-up questions."
         )
     elif bundle.intent == "price_check":
         instructions = (
-            "Provide a clear price evaluation and buy/wait recommendation. Explain whether current pricing is a good deal "
-            "based on the price intelligence and verified catalog data. Do NOT output suggested follow-up questions."
+            "Provide a clear price evaluation and buy/wait recommendation grounded ONLY in the price intelligence "
+            "and verified catalog data above. Do NOT invent specs or history, and do NOT output suggested follow-up questions."
+        )
+    elif not bundle.products:
+        instructions = (
+            "Verified SMARTSHOP Products JSON is EMPTY. Clearly state that no matching products are currently available "
+            "in the verified catalog for the user's request. Do NOT invent products, specs, prices, or recommend accessories."
         )
     else:
         instructions = (
-            "Provide a structured, helpful buying guide with clear bullet points ('Choose [Product] if you want:') on why to choose "
-            "the recommended product(s), their verified store prices in ₹ INR, and a final buying verdict. Do NOT output suggested follow-up questions."
+            "Provide a factual buying guide with 'Choose [Product] if you want:' bullet points using ONLY verified specs, "
+            "prices in ₹ INR, ratings, Smart Scores, and store counts present in the JSON above. "
+            "Do NOT invent battery/camera/processor/display specs missing from JSON, do NOT pick a winner based solely on discount %, "
+            "and state honestly if a product has limited spec data or only 1 store offer. Do NOT output suggested follow-up questions."
         )
 
     grounded_prompt = (

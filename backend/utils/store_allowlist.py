@@ -19,7 +19,29 @@ Only the following 14 stores may appear anywhere in SmartShop AI:
 
 import re
 from typing import Any, Dict, Iterable, List, Optional, Set
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
+
+# Known refurbished, pre-owned, C2C, or unverified resale marketplaces that must NEVER be accepted
+_BLOCKED_RESELLER_RE = re.compile(
+    r"\b(?:cashify|ovantica|fonezone|vlebazaar|sahivalue|budli|xtracover|controlz|"
+    r"olx|quikr|refurb|refurbished|refab|renewed|pre[\s-]?owned|second[\s-]?hand|open[\s-]?box)\b",
+    re.IGNORECASE,
+)
+
+
+def _unwrap_redirect_url(url: str) -> str:
+    """Extract the direct target merchant URL when wrapped in a Google /url?q= redirect."""
+    try:
+        parsed = urlparse(url)
+        host = parsed.netloc.lower().split(":")[0]
+        if host in ("www.google.com", "google.com", "www.google.co.in", "google.co.in") and parsed.path == "/url":
+            qs = parse_qs(parsed.query)
+            target = (qs.get("q") or qs.get("url") or [None])[0]
+            if target and str(target).startswith(("http://", "https://")):
+                return str(target)
+    except Exception:
+        pass
+    return url
 
 # Exact 14 approved canonical stores
 APPROVED_STORES: List[str] = [
@@ -80,13 +102,18 @@ STORE_TOKEN_MAP: Dict[str, str] = {
     # Croma
     "croma": "Croma",
     "cromacom": "Croma",
+    "cromain": "Croma",
+    "cromaretail": "Croma",
+    "tatacroma": "Croma",
     # Reliance Digital
     "reliancedigital": "Reliance Digital",
     "reliancedigitalin": "Reliance Digital",
     "reliancedigitalretail": "Reliance Digital",
+    "reliancedigitalstore": "Reliance Digital",
     # Vijay Sales
     "vijaysales": "Vijay Sales",
     "vijaysalescom": "Vijay Sales",
+    "vijaysalesindia": "Vijay Sales",
     # Myntra
     "myntra": "Myntra",
     "myntracom": "Myntra",
@@ -111,6 +138,7 @@ STORE_TOKEN_MAP: Dict[str, str] = {
     # JioMart
     "jiomart": "JioMart",
     "jiomartcom": "JioMart",
+    "jiomartdigital": "JioMart",
     "jiomartelectronic": "JioMart",
     "jiomartelectronics": "JioMart",
     "jiomartgrocery": "JioMart",
@@ -137,6 +165,7 @@ STORE_DOMAIN_MAP: Dict[str, str] = {
     "flipkart.com": "Flipkart",
     "shopsy.in": "Flipkart",
     "croma.com": "Croma",
+    "croma.in": "Croma",
     "reliancedigital.in": "Reliance Digital",
     "vijaysales.com": "Vijay Sales",
     "myntra.com": "Myntra",
@@ -182,6 +211,14 @@ def normalize_approved_store(raw_name: Optional[str], url: Optional[str] = None)
     if not source and not url:
         return None
 
+    clean_url = _unwrap_redirect_url(url) if url else None
+
+    # 0. Explicitly reject known refurbished, pre-owned, and unverified resale marketplaces
+    if source and _BLOCKED_RESELLER_RE.search(source):
+        return None
+    if clean_url and _BLOCKED_RESELLER_RE.search(clean_url):
+        return None
+
     # 1. Clean token lookup (strip spaces and punctuation)
     token = re.sub(r"[^\w]", "", source.lower())
     if token in STORE_TOKEN_MAP:
@@ -193,14 +230,12 @@ def normalize_approved_store(raw_name: Optional[str], url: Optional[str] = None)
             if pattern.search(source):
                 return canonical
 
-    # 3. URL domain extraction fallback
-    if url:
+    # 3. URL domain extraction fallback (direct host or exact subdomain only)
+    if clean_url:
         try:
-            parsed = urlparse(url)
+            parsed = urlparse(clean_url)
             netloc = parsed.netloc.lower()
-            # Strip port if present
             host = netloc.split(":")[0]
-            # Match domain endings
             for domain_suffix, canonical in STORE_DOMAIN_MAP.items():
                 if host == domain_suffix or host.endswith("." + domain_suffix):
                     return canonical

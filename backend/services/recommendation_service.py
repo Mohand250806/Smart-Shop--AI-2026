@@ -20,6 +20,7 @@ from services.ai.prompts import SHOPPING_SYSTEM_PROMPT
 from services.ai.response_parser import extract_json_payload
 from services.catalog_service import _summarize_product
 from services.search_nlp import parse_shopping_query
+from utils.product_filters import matches_requested_product_type
 from utils.store_allowlist import is_approved_store
 
 
@@ -232,6 +233,10 @@ def generate_recommendations(
         if eff_category and p.category.lower() != eff_category.lower():
             continue
         if parsed.inferred_brand and p.brand.lower() != parsed.inferred_brand.lower() and eff_type != "alternative_brands":
+            continue
+        if req.query and not matches_requested_product_type(
+            p.title, p.category, raw_query=req.query, inferred_category=eff_category, specs_json=p.specs_json
+        ):
             continue
 
         summary = _summarize_product(p)
