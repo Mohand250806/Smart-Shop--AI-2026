@@ -22,18 +22,16 @@ export default function PriceAlertModal({
   onSubmit,
   currentPrice: propCurrentPrice,
 }) {
-  if (!product) return null;
-
-  const currentPrice = Number(propCurrentPrice || product.lowest_price || 0);
-  const currency = product.currency || 'INR';
-  const storeName = product.lowest_store_name || product.store_name || 'Amazon';
-  const productImage = product.image_url || product.image || product.thumbnail;
+  const currentPrice = Number(propCurrentPrice || product?.lowest_price || 0);
+  const currency = product?.currency || 'INR';
+  const storeName = product?.lowest_store_name || product?.store_name || 'Store';
+  const productImage = product?.image_url || product?.image || product?.thumbnail;
 
   const default10Pct = currentPrice ? Math.round(currentPrice * 0.9) : '';
   const [targetPrice, setTargetPrice] = useState(default10Pct ? String(default10Pct) : '');
   const [selectedPreset, setSelectedPreset] = useState(10);
   const [notifyInApp, setNotifyInApp] = useState(true);
-  const [notifyEmail, setNotifyEmail] = useState(true);
+  const [notifyEmail, setNotifyEmail] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // Update default target price whenever modal opens or product changes
@@ -45,6 +43,8 @@ export default function PriceAlertModal({
       setSubmitting(false);
     }
   }, [open, currentPrice]);
+
+  if (!product) return null;
 
   const numericTarget = Number(targetPrice) || 0;
   const savings = currentPrice > numericTarget ? currentPrice - numericTarget : 0;
@@ -249,14 +249,15 @@ export default function PriceAlertModal({
                 <span className="text-[11px]">Instant In-App Alert</span>
               </label>
 
-              <label className="flex items-center gap-2 cursor-pointer text-slate-700 dark:text-zinc-300">
+              <label className="flex items-center gap-2 cursor-not-allowed text-slate-400 dark:text-zinc-500">
                 <input
                   type="checkbox"
-                  checked={notifyEmail}
-                  onChange={(e) => setNotifyEmail(e.target.checked)}
-                  className="rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-zinc-700"
+                  checked={false}
+                  disabled
+                  onChange={() => {}}
+                  className="rounded text-indigo-600 border-slate-300 dark:border-zinc-700"
                 />
-                <span className="text-[11px]">Email Price Notification</span>
+                <span className="text-[11px]">Email Alerts (Coming Soon)</span>
               </label>
             </div>
           </div>

@@ -83,8 +83,8 @@ def add_wishlist_item(
 
 @router.delete("/wishlist/{wishlist_id}", response_model=MessageResponse)
 def delete_wishlist_item(
+    request: Request,
     wishlist_id: int = Path(..., ge=1),
-    request: Request = None,
     db: Session = Depends(get_db),
     current_user: User | None = Depends(get_optional_user),
 ):
@@ -164,8 +164,8 @@ def evaluate_my_price_alerts(
 @router.patch("/price-alerts/{alert_id}", response_model=PriceAlertResponse)
 def update_my_price_alert(
     payload: PriceAlertUpdateRequest,
+    request: Request,
     alert_id: int = Path(..., ge=1),
-    request: Request = None,
     db: Session = Depends(get_db),
     current_user: User | None = Depends(get_optional_user),
 ):
@@ -182,8 +182,8 @@ def update_my_price_alert(
 
 @router.delete("/price-alerts/{alert_id}", response_model=MessageResponse)
 def delete_my_price_alert(
+    request: Request,
     alert_id: int = Path(..., ge=1),
-    request: Request = None,
     db: Session = Depends(get_db),
     current_user: User | None = Depends(get_optional_user),
 ):
@@ -245,8 +245,8 @@ def get_my_unread_count(
 
 @router.patch("/notifications/{notification_id}/read", response_model=NotificationResponse)
 def read_single_notification(
+    request: Request,
     notification_id: int = Path(..., ge=1),
-    request: Request = None,
     db: Session = Depends(get_db),
     current_user: User | None = Depends(get_optional_user),
 ):
@@ -278,8 +278,8 @@ def read_all_notifications(
 
 @router.delete("/notifications/{notification_id}", response_model=MessageResponse)
 def remove_single_notification(
+    request: Request,
     notification_id: int = Path(..., ge=1),
-    request: Request = None,
     db: Session = Depends(get_db),
     current_user: User | None = Depends(get_optional_user),
 ):

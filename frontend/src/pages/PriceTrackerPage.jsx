@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Area,
   AreaChart,
@@ -35,6 +35,8 @@ export default function PriceTrackerPage() {
   const storeSelectId = useId();
   const targetInputId = useId();
   const pctInputId = useId();
+  const [searchParams] = useSearchParams();
+  const queryProductId = searchParams.get('product_id');
 
   const {
     alerts,
@@ -69,12 +71,19 @@ export default function PriceTrackerPage() {
       .then((res) => {
         const items = res.items || [];
         setCatalog(items);
-        if (items.length > 0) setSelectedId(String(items[0].id));
+        if (queryProductId) {
+          setSelectedId(String(queryProductId));
+        } else if (items.length > 0) {
+          setSelectedId(String(items[0].id));
+        }
       })
-      .catch(() => setCatalog([]));
+      .catch(() => {
+        setCatalog([]);
+        if (queryProductId) setSelectedId(String(queryProductId));
+      });
 
     fetchSchedulerStatus().then(setSchedulerInfo).catch(() => setSchedulerInfo(null));
-  }, []);
+  }, [queryProductId]);
 
   useEffect(() => {
     if (!selectedId) {

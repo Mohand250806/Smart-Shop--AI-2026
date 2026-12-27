@@ -182,11 +182,19 @@ def capture_price_snapshots(
                         ),
                         record_history=False,
                     )
-                    # Find resolved store_id from updated ProductPrice
-                    pp = db.scalar(
-                        select(ProductPrice)
-                        .where(ProductPrice.product_id == persisted.id, ProductPrice.product_url == offer.product_url)
-                        .limit(1)
+                    # Find resolved store_id from updated ProductPrice using canonical store name
+                    from models.store import Store
+                    from utils.store_allowlist import normalize_approved_store
+                    canonical_store = normalize_approved_store(offer.store_name, url=offer.product_url) or offer.store_name
+                    store_obj = db.scalar(select(Store).where(func.lower(Store.name) == canonical_store.lower()).limit(1))
+                    pp = (
+                        db.scalar(
+                            select(ProductPrice)
+                            .where(ProductPrice.product_id == persisted.id, ProductPrice.store_id == store_obj.id)
+                            .limit(1)
+                        )
+                        if store_obj
+                        else None
                     )
                     if pp:
                         created = record_price_history_if_needed(

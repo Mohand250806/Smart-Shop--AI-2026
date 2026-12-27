@@ -11,6 +11,7 @@ Assigned stores:
 """
 
 import concurrent.futures
+import hashlib
 import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -119,6 +120,19 @@ def _guess_brand(title: str, raw_brand: Optional[str] = None) -> str:
     return cleaned_first.capitalize() if cleaned_first else "Generic"
 
 
+def _stable_id(seed: str) -> str:
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+
+
+def _parse_review_count(raw_reviews: Any) -> int:
+    if raw_reviews is None:
+        return 0
+    if isinstance(raw_reviews, (int, float)):
+        return max(0, int(raw_reviews))
+    digits = re.sub(r"[^\d]", "", str(raw_reviews))
+    return int(digits) if digits else 0
+
+
 def _extract_variant_key(title: str, brand: str) -> str:
     """
     Extract a unique variant key based on Brand, Core Model, Storage, Capacity/Size, and Color.
@@ -143,7 +157,7 @@ def _extract_variant_key(title: str, brand: str) -> str:
     ]
     color = ""
     for c in color_candidates:
-        if c in clean:
+        if re.search(rf"\b{re.escape(c)}\b", clean):
             color = c.replace(" ", "-").replace("grey", "gray")
             break
 
@@ -151,7 +165,7 @@ def _extract_variant_key(title: str, brand: str) -> str:
     core_clean = re.sub(r"\b\d+\s*(?:gb|tb)\s*(?:ram)?\b", " ", clean)
     core_clean = re.sub(r"\b\d+\s*(?:l|litre|litres|kg|inch|cm)\b", " ", core_clean)
     for c in color_candidates:
-        core_clean = core_clean.replace(c, " ")
+        core_clean = re.sub(rf"\b{re.escape(c)}\b", " ", core_clean)
     core_clean = re.sub(r"[^\w\s-]", " ", core_clean)
 
     stopwords = {
@@ -356,7 +370,7 @@ class DataBlueService(BaseProductProvider):
             # Rating and review count
             rating = _extract_price(item.get("rating") or item.get("stars") or item.get("customer_rating"))
             raw_rc = item.get("review_count") or item.get("reviews") or item.get("total_reviews") or item.get("rating_count")
-            review_count = int(raw_rc) if raw_rc and str(raw_rc).isdigit() else 0
+            review_count = _parse_review_count(raw_rc)
 
             # Availability
             stock_flag = item.get("availability")
@@ -376,13 +390,13 @@ class DataBlueService(BaseProductProvider):
             brand = _guess_brand(title, raw_brand=item.get("brand"))
             variant_key = _extract_variant_key(title, brand)
 
-            # Identifier (asin, pid, product_id, or hash)
+            # Identifier (asin, pid, product_id, or deterministic hash)
             ext_id = str(
                 item.get("pid")
                 or item.get("asin")
                 or item.get("product_id")
                 or item.get("id")
-                or abs(hash(f"{canonical_store}:{title}"))
+                or _stable_id(f"{canonical_store}:{title}")
             )
 
             # Delivery info

@@ -73,7 +73,7 @@ def verify_ai_provider(
         AIRequest(
             messages=[AIMessage(role="user", content="Reply with exact word: READY")],
             system_instruction="You are a diagnostic health responder.",
-            max_tokens=16,
+            max_tokens=128,
             temperature=0.0,
         ),
         preferred_provider=payload.provider,

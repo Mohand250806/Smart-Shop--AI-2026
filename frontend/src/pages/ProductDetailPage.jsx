@@ -296,16 +296,16 @@ export default function ProductDetailPage() {
   };
 
   const handleAddToCart = async () => {
-    setCartAdded(true);
     try {
       if (!wishlisted) {
         await toggleWishlist(product);
       }
-      addToast('Added to Cart shortlist.', 'mint');
-    } catch {
-      addToast('Added to Cart shortlist.', 'mint');
+      setCartAdded(true);
+      addToast('Saved to wishlist shortlist.', 'mint');
+      setTimeout(() => setCartAdded(false), 2000);
+    } catch (err) {
+      addToast(err?.message || 'Unable to save to shortlist.', 'danger');
     }
-    setTimeout(() => setCartAdded(false), 2000);
   };
 
   const handleCreateAlert = async (numeric, options = {}) => {
@@ -475,9 +475,10 @@ export default function ProductDetailPage() {
             ) : (
               <button
                 type="button"
-                className="flex-1 w-full py-3 px-6 rounded-xl font-bold text-sm sm:text-base text-center bg-indigo-600 hover:bg-indigo-700 text-white shadow-md cursor-pointer"
+                disabled
+                className="flex-1 w-full py-3 px-6 rounded-xl font-bold text-sm sm:text-base text-center bg-slate-200 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 cursor-not-allowed"
               >
-                Buy Now
+                Retailer Link Unavailable
               </button>
             )}
 
@@ -497,15 +498,25 @@ export default function ProductDetailPage() {
               Compare {storeOffers.length} Available Prices
             </span>
             <div className="space-y-2">
-              {storeOffers.map((storeOffer, idx) => (
+              {storeOffers.map((storeOffer, idx) => {
+                const safeOfferUrl = getSafeExternalUrl(storeOffer.product_url);
+                return (
                 <div
-                  key={idx}
+                  key={storeOffer.id || idx}
+                  role={safeOfferUrl ? 'link' : undefined}
+                  tabIndex={safeOfferUrl ? 0 : undefined}
                   onClick={() => {
-                    if (storeOffer.product_url) {
-                      window.open(storeOffer.product_url, '_blank', 'noopener,noreferrer');
+                    if (safeOfferUrl) {
+                      window.open(safeOfferUrl, '_blank', 'noopener,noreferrer');
                     }
                   }}
-                  className="p-3 rounded-xl bg-white dark:bg-[#18181B] border border-slate-200/90 dark:border-zinc-800 hover:border-indigo-400 transition-all flex items-center justify-between gap-3 shadow-2xs cursor-pointer group"
+                  onKeyDown={(e) => {
+                    if (safeOfferUrl && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      window.open(safeOfferUrl, '_blank', 'noopener,noreferrer');
+                    }
+                  }}
+                  className={`p-3 rounded-xl bg-white dark:bg-[#18181B] border border-slate-200/90 dark:border-zinc-800 hover:border-indigo-400 transition-all flex items-center justify-between gap-3 shadow-2xs group ${safeOfferUrl ? 'cursor-pointer' : ''}`}
                 >
                   <div className="flex items-center gap-2.5">
                     <StoreBadge storeName={storeOffer.store_name} size="icon-only" />
@@ -526,7 +537,8 @@ export default function ProductDetailPage() {
                     <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 group-hover:translate-x-0.5 transition-all" />
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

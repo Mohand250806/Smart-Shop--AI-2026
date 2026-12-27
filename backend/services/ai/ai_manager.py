@@ -83,7 +83,7 @@ class AIManager:
                 response.attempts = attempts + [
                     {
                         "provider": provider.name,
-                        "model": provider.model_name,
+                        "model": response.model_used or provider.model_name,
                         "status": "connected",
                     }
                 ]
@@ -92,7 +92,7 @@ class AIManager:
             attempts.append(
                 {
                     "provider": provider.name,
-                    "model": provider.model_name,
+                    "model": response.model_used or provider.model_name,
                     "status": response.status,
                     "reason": response.error_reason or "Empty response returned.",
                 }

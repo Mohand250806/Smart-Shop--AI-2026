@@ -1,12 +1,18 @@
 /**
  * SMARTSHOP AI Shopping Copilot — Frontend Chat Service Layer
  *
- * Sends messages and conversation history to POST /api/chat (backed by FastAPI +
- * Gemini + PostgreSQL + live store providers) and falls back cleanly to a
- * clearly labeled local mock response handler if the backend is unreachable.
+ * Sends messages and conversation history to POST `${API_BASE_URL}/chat`
+ * (backed by FastAPI + Gemini + PostgreSQL + live store providers).
+ *
+ * Production mode NEVER silently falls back to mock products or prices.
+ * Local mock preview is only permitted when explicitly enabled for dev/testing
+ * via `options.allowMockFallback = true` or `VITE_ENABLE_CHAT_MOCK=true` in dev.
  */
 
-const CHAT_ENDPOINT = '/api/chat';
+import { API_BASE_URL, TOKEN_STORAGE_KEY } from './api';
+
+const CHAT_ENDPOINT = `${API_BASE_URL}/chat`;
+const CHAT_TIMEOUT_MS = 45000;
 
 const MOCK_CATALOG = {
   headphones: [
@@ -323,21 +329,29 @@ export function generateMockChatResponse(message, conversationHistory = []) {
 }
 
 /**
- * Send a chat message + conversation history to POST /api/chat.
- * Accepts either `(message, conversationHistory, options)` or `({ message, conversationHistory, history, signal })`.
+ * Send a chat message + conversation history to POST `${API_BASE_URL}/chat`.
+ * Accepts either `(message, conversationHistory, options)` or
+ * `({ message, conversationHistory, history, signal, allowMockFallback, timeoutMs })`.
  */
 export async function sendMessage(messageOrConfig, conversationHistory = [], options = {}) {
   let messageText = '';
   let history = conversationHistory;
   let signal = options?.signal;
-  let allowMockFallback = options?.allowMockFallback ?? true;
+  let timeoutMs = options?.timeoutMs ?? CHAT_TIMEOUT_MS;
+  let allowMockFallback = Boolean(
+    options?.allowMockFallback ??
+      (import.meta.env.DEV && import.meta.env.VITE_ENABLE_CHAT_MOCK === 'true')
+  );
 
   if (typeof messageOrConfig === 'object' && messageOrConfig !== null) {
     messageText = messageOrConfig.message || '';
     history = messageOrConfig.conversationHistory || messageOrConfig.history || [];
     signal = messageOrConfig.signal;
+    if (messageOrConfig.timeoutMs !== undefined) {
+      timeoutMs = messageOrConfig.timeoutMs;
+    }
     if (messageOrConfig.allowMockFallback !== undefined) {
-      allowMockFallback = messageOrConfig.allowMockFallback;
+      allowMockFallback = Boolean(messageOrConfig.allowMockFallback);
     }
   } else {
     messageText = messageOrConfig || '';
@@ -349,7 +363,7 @@ export async function sendMessage(messageOrConfig, conversationHistory = [], opt
   }
 
   const serializedHistory = (history || [])
-    .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
+    .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && !m.isError)
     .map((m) => ({
       role: m.role,
       content: String(m.content || ''),
@@ -360,9 +374,25 @@ export async function sendMessage(messageOrConfig, conversationHistory = [], opt
         : [],
     }));
 
+  const requestController = new AbortController();
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    requestController.abort();
+  }, timeoutMs);
+
+  const forwardAbort = () => requestController.abort();
+  if (signal) {
+    if (signal.aborted) {
+      clearTimeout(timeoutId);
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    signal.addEventListener('abort', forwardAbort, { once: true });
+  }
+
   try {
     const token =
-      typeof window !== 'undefined' ? localStorage.getItem('smart_shop_token') : null;
+      typeof window !== 'undefined' ? localStorage.getItem(TOKEN_STORAGE_KEY) : null;
     const response = await fetch(CHAT_ENDPOINT, {
       method: 'POST',
       headers: {
@@ -374,13 +404,21 @@ export async function sendMessage(messageOrConfig, conversationHistory = [], opt
         message: trimmed,
         conversation_history: serializedHistory,
       }),
-      signal,
+      signal: requestController.signal,
     });
 
     if (response.ok) {
-      const data = await response.json();
+      let data;
+      try {
+        data = await response.json();
+      } catch {
+        throw new Error('Received an invalid response format from the AI Assistant service.');
+      }
+      if (!data || typeof data.reply !== 'string' || !data.reply.trim()) {
+        throw new Error('The AI Assistant returned an empty response. Please try again.');
+      }
       return {
-        reply: data.reply || '',
+        reply: data.reply,
         products: Array.isArray(data.products) ? data.products.map(normalizeProduct) : [],
         comparison: normalizeComparison(data.comparison),
         provider_used: data.provider_used || 'gemini',
@@ -390,22 +428,48 @@ export async function sendMessage(messageOrConfig, conversationHistory = [], opt
       };
     }
 
-    if (response.status >= 400 && response.status < 500) {
-      const errData = await response.json().catch(() => ({}));
-      throw new Error(errData.detail || `Chat API returned ${response.status}`);
-    }
-
-    if (!allowMockFallback) {
-      const errData = await response.json().catch(() => ({}));
-      throw new Error(errData.detail || `Chat API returned ${response.status}`);
-    }
+    const errData = await response.json().catch(() => null);
+    const serverDetail = errData?.detail || errData?.message;
+    const apiErr = new Error(
+      serverDetail ||
+        (response.status === 404
+          ? 'AI Assistant endpoint not found on the backend service (HTTP 404).'
+          : response.status === 429
+            ? 'Too many requests. Please wait a moment and try again.'
+            : response.status >= 500
+              ? `AI Assistant backend encountered a server error (HTTP ${response.status}). Please retry.`
+              : `AI Assistant request failed (HTTP ${response.status}).`)
+    );
+    apiErr.status = response.status;
+    throw apiErr;
   } catch (err) {
-    if (err?.name === 'AbortError' || !allowMockFallback) {
+    if (timedOut) {
+      if (!allowMockFallback) {
+        throw new Error(
+          'The AI Assistant request timed out. The backend may be waking up or busy — please retry.'
+        );
+      }
+    } else if (err?.name === 'AbortError') {
       throw err;
+    } else if (!allowMockFallback) {
+      if (err?.status) {
+        throw err;
+      }
+      if (err?.message && !/failed to fetch|networkerror|load failed/i.test(err.message)) {
+        throw err;
+      }
+      throw new Error(
+        'Unable to reach the SMARTSHOP AI backend service. Please check your connection and try again.'
+      );
+    }
+  } finally {
+    clearTimeout(timeoutId);
+    if (signal) {
+      signal.removeEventListener('abort', forwardAbort);
     }
   }
 
-  // Fallback to clearly labeled local mock response when backend is unreachable
+  // Intentional dev/testing fallback ONLY (never active in production)
   await new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new DOMException('Aborted', 'AbortError'));

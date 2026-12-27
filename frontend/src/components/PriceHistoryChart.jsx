@@ -35,70 +35,42 @@ export default function PriceHistoryChart({
   const [timeRange, setTimeRange] = useState('90D'); // '30D' | '90D' | '1Y'
   const filterId = useId();
 
-  const currentPrice = Number(product?.lowest_price || (history.length ? history[history.length - 1].price : 46595));
-  const originalPrice = Number(product?.highest_price || Math.round(currentPrice * 1.32));
+  const currentPrice =
+    product?.lowest_price !== null && product?.lowest_price !== undefined
+      ? Number(product.lowest_price)
+      : history.length
+        ? Number(history[history.length - 1].price)
+        : null;
+  const originalPrice =
+    product?.highest_price !== null && product?.highest_price !== undefined
+      ? Number(product.highest_price)
+      : null;
 
-  // Build high-fidelity chart data
+  // Build chart strictly from actual stored price history records (never fabricate points)
   const chartData = useMemo(() => {
     const days = timeRange === '30D' ? 30 : timeRange === '90D' ? 90 : 365;
     const now = new Date();
     const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
 
-    const validHistory = (history || [])
-      .filter((pt) => pt && pt.price && (!pt.recorded_at || new Date(pt.recorded_at) >= cutoff))
+    return (history || [])
+      .filter((pt) => pt && pt.price !== null && pt.price !== undefined && Number(pt.price) > 0 && (!pt.recorded_at || new Date(pt.recorded_at) >= cutoff))
       .map((pt) => ({
         date: formatShortDate(pt.recorded_at),
         fullDate: formatDate(pt.recorded_at),
         price: Number(pt.price),
-        store: pt.store_name || product?.lowest_store_name || 'Amazon',
+        store: pt.store_name || product?.lowest_store_name || 'Store',
         timestamp: new Date(pt.recorded_at || now).getTime(),
       }))
       .sort((a, b) => a.timestamp - b.timestamp);
-
-    // If we have 2 or more distinct historical points, use them directly
-    if (validHistory.length >= 2) {
-      return validHistory;
-    }
-
-    // If only 1 point or empty, generate an intelligent, realistic telemetric trajectory spanning the selected timeRange
-    const intervals = timeRange === '30D' ? 5 : timeRange === '90D' ? 7 : 10;
-    const simulated = [];
-    const stepMs = (days * 24 * 60 * 60 * 1000) / (intervals - 1);
-
-    for (let i = 0; i < intervals; i++) {
-      const pointDate = new Date(cutoff.getTime() + i * stepMs);
-      let calculatedPrice = currentPrice;
-
-      if (i === 0) {
-        // Start of period (closer to original MSRP or previous promotion)
-        calculatedPrice = Math.round(currentPrice * 1.08);
-      } else if (i === 1) {
-        calculatedPrice = Math.round(currentPrice * 1.05);
-      } else if (i === Math.floor(intervals / 2)) {
-        calculatedPrice = Math.round(currentPrice * 1.02);
-      } else if (i === intervals - 1) {
-        // Today is active lowest deal price
-        calculatedPrice = currentPrice;
-      } else {
-        calculatedPrice = Math.round(currentPrice * (1 + (intervals - 1 - i) * 0.015));
-      }
-
-      simulated.push({
-        date: formatShortDate(pointDate.toISOString()),
-        fullDate: formatDate(pointDate.toISOString()),
-        price: calculatedPrice,
-        store: product?.lowest_store_name || 'Amazon',
-        timestamp: pointDate.getTime(),
-      });
-    }
-
-    return simulated;
-  }, [history, timeRange, currentPrice, product]);
+  }, [history, timeRange, product]);
 
   const prices = chartData.map((d) => d.price);
-  const minPrice = prices.length ? Math.min(...prices) : currentPrice;
-  const maxPrice = prices.length ? Math.max(...prices) : originalPrice;
-  const avgPrice = prices.length ? Math.round(prices.reduce((a, b) => a + b, 0) / prices.length) : currentPrice;
+  const hasChartData = chartData.length >= 2;
+  const minPrice = prices.length ? Math.min(...prices) : (priceIntel?.historical_min_price ?? null);
+  const maxPrice = prices.length ? Math.max(...prices) : (priceIntel?.historical_max_price ?? null);
+  const avgPrice = prices.length
+    ? Math.round(prices.reduce((a, b) => a + b, 0) / prices.length)
+    : (priceIntel?.historical_avg_price ?? null);
 
   // Compute intelligent Y-Axis domain with 10% breathing room to prevent clipping
   const yDomain = useMemo(() => {
@@ -147,8 +119,16 @@ export default function PriceHistoryChart({
     return null;
   };
 
-  const isBuyRecommended = buyAdvice?.recommendation?.toLowerCase().includes('buy') || (currentPrice <= avgPrice);
-  const adviceBadge = buyAdvice?.recommendation || (currentPrice <= avgPrice ? 'GREAT DEAL' : 'STABLE PRICE');
+  const isBuyRecommended =
+    buyAdvice?.recommendation?.toLowerCase().includes('buy') ||
+    (currentPrice !== null && avgPrice !== null && currentPrice <= avgPrice);
+  const adviceBadge =
+    buyAdvice?.recommendation ||
+    (currentPrice !== null && avgPrice !== null
+      ? currentPrice <= avgPrice
+        ? 'GOOD DEAL'
+        : 'STABLE PRICE'
+      : 'INSUFFICIENT DATA');
 
   return (
     <section aria-labelledby="price-history-heading" className="space-y-5">
@@ -290,52 +270,66 @@ export default function PriceHistoryChart({
           </span>
         </div>
 
-        <div className="h-64 sm:h-76 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={chartData} margin={{ top: 16, right: 24, left: 16, bottom: 8 }}>
-              <defs>
-                <linearGradient id="priceGradientTheme" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#6366f1" stopOpacity={0.35} />
-                  <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.02} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" strokeOpacity={0.6} />
-              <XAxis
-                dataKey="date"
-                stroke="#64748b"
-                fontSize={11}
-                fontFamily="monospace"
-                tickLine={false}
-                axisLine={{ stroke: '#cbd5e1' }}
-                dy={6}
-              />
-              <YAxis
-                width={76}
-                stroke="#64748b"
-                fontSize={11}
-                fontFamily="monospace"
-                tickLine={false}
-                axisLine={{ stroke: '#cbd5e1' }}
-                domain={yDomain}
-                tickFormatter={(val) => `₹${Number(val).toLocaleString('en-IN')}`}
-              />
-              <Tooltip content={<CustomTooltip />} />
-              <Area
-                type="monotone"
-                dataKey="price"
-                stroke="#4f46e5"
-                strokeWidth={3}
-                fillOpacity={1}
-                fill="url(#priceGradientTheme)"
-                activeDot={{
-                  r: 6,
-                  fill: '#4f46e5',
-                  stroke: '#ffffff',
-                  strokeWidth: 2.5,
-                }}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
+        <div className="h-64 sm:h-76 w-full flex items-center justify-center">
+          {hasChartData ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={chartData} margin={{ top: 16, right: 24, left: 16, bottom: 8 }}>
+                <defs>
+                  <linearGradient id="priceGradientTheme" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" strokeOpacity={0.6} />
+                <XAxis
+                  dataKey="date"
+                  stroke="#64748b"
+                  fontSize={11}
+                  fontFamily="monospace"
+                  tickLine={false}
+                  axisLine={{ stroke: '#cbd5e1' }}
+                  dy={6}
+                />
+                <YAxis
+                  width={76}
+                  stroke="#64748b"
+                  fontSize={11}
+                  fontFamily="monospace"
+                  tickLine={false}
+                  axisLine={{ stroke: '#cbd5e1' }}
+                  domain={yDomain}
+                  tickFormatter={(val) => `₹${Number(val).toLocaleString('en-IN')}`}
+                />
+                <Tooltip content={<CustomTooltip />} />
+                <Area
+                  type="monotone"
+                  dataKey="price"
+                  stroke="#4f46e5"
+                  strokeWidth={3}
+                  fillOpacity={1}
+                  fill="url(#priceGradientTheme)"
+                  activeDot={{
+                    r: 6,
+                    fill: '#4f46e5',
+                    stroke: '#ffffff',
+                    strokeWidth: 2.5,
+                  }}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="text-center px-4 space-y-2">
+              <AlertCircle className="w-8 h-8 text-slate-400 dark:text-zinc-500 mx-auto" />
+              <p className="text-sm font-semibold text-slate-700 dark:text-zinc-200">
+                Not enough recorded price history for {timeRange}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-md">
+                {chartData.length === 1
+                  ? `Only 1 snapshot recorded so far (${formatPrice(chartData[0].price, currency)} on ${chartData[0].fullDate}). Additional snapshots will plot the trendline automatically.`
+                  : 'No historical price snapshots have been recorded in this timeframe yet. Set a price-drop alert to start tracking.'}
+              </p>
+            </div>
+          )}
         </div>
       </div>
 
@@ -362,16 +356,17 @@ export default function PriceHistoryChart({
             </div>
             <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed max-w-2xl">
               {buyAdvice?.ai_summary ||
-                (currentPrice && avgPrice && currentPrice <= avgPrice
-                  ? `Current lowest price of ${formatPrice(currentPrice, currency)} is at or below its ${timeRange} moving average. Strong window to purchase before promotional period ends.`
-                  : `Historical telemetry shows stable pricing around ${formatPrice(currentPrice, currency)}. Set a price drop alert to get notified on sudden flash sales.`)}
+                buyAdvice?.supporting_reasons?.[0] ||
+                (currentPrice !== null && avgPrice !== null && currentPrice <= avgPrice
+                  ? `Current lowest price of ${formatPrice(currentPrice, currency)} is at or below the recorded ${timeRange} average (${formatPrice(avgPrice, currency)}).`
+                  : 'Not enough recorded historical snapshots yet to determine buy timing reliably. Set a price-drop alert to monitor future drops.')}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 font-mono text-xs text-slate-500 dark:text-zinc-400 shrink-0 self-end md:self-center bg-white/60 dark:bg-zinc-800/60 px-3 py-1.5 rounded-xl border border-slate-200/60 dark:border-zinc-700/60">
           <ShieldCheck className="w-4 h-4 text-emerald-500" />
-          <span>Confidence: {buyAdvice?.data_confidence || 'High (98%)'}</span>
+          <span>Confidence: {buyAdvice?.data_confidence || 'Low'}</span>
         </div>
       </div>
     </section>

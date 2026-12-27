@@ -1,6 +1,18 @@
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ||
-  (import.meta.env.DEV ? '/api/v1' : 'http://127.0.0.1:8000/api/v1');
+function resolveApiBaseUrl() {
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configured) {
+    if (/\/api\/v1$/i.test(configured)) {
+      return configured;
+    }
+    if (/\/api$/i.test(configured)) {
+      return `${configured}/v1`;
+    }
+    return `${configured}/api/v1`;
+  }
+  return import.meta.env.DEV ? '/api/v1' : 'http://127.0.0.1:8000/api/v1';
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 export const TOKEN_STORAGE_KEY = 'smart_shop_token';
 

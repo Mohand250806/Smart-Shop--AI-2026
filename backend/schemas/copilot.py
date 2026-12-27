@@ -1,4 +1,4 @@
-"""Pydantic schemas for OpenAI Copilot API."""
+"""Pydantic schemas for Google Gemini Copilot API."""
 
 from typing import List, Optional
 from pydantic import BaseModel, Field

@@ -45,9 +45,9 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
-                <a href="#how-it-works" className="hover:text-white transition-colors">
+                <Link to="/#how-it-works" className="hover:text-white transition-colors">
                   How It Works
-                </a>
+                </Link>
               </li>
               <li>
                 <Link to="/about" className="hover:text-white transition-colors">
@@ -69,9 +69,9 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
-                <a href="#categories" className="hover:text-white transition-colors">
+                <Link to="/#categories" className="hover:text-white transition-colors">
                   Categories
-                </a>
+                </Link>
               </li>
               <li>
                 <Link to="/wishlist" className="hover:text-white transition-colors">

@@ -136,11 +136,14 @@ export function WorkspaceProvider({ children }) {
   }, [refreshWorkspace]);
 
   const markNotificationRead = useCallback(async (notifId) => {
+    const wasUnread = notifications.some((n) => n.id === notifId && !n.is_read);
     const updated = await markNotificationReadApi(notifId);
     setNotifications((prev) => prev.map((n) => (n.id === notifId ? updated : n)));
-    setUnreadCount((c) => Math.max(0, c - 1));
+    if (wasUnread) {
+      setUnreadCount((c) => Math.max(0, c - 1));
+    }
     return updated;
-  }, []);
+  }, [notifications]);
 
   const markAllNotificationsRead = useCallback(async () => {
     await markAllNotificationsReadApi();

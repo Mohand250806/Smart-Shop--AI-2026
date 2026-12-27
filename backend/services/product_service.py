@@ -39,7 +39,12 @@ def _slugify(text: str) -> str:
 
 
 def get_external_provider(settings: Optional[Settings] = None) -> Optional[BaseProductProvider]:
-    """Instantiate the configured external provider adapter, or None in database mode."""
+    """Instantiate the configured external provider adapter, or None in database mode.
+
+    In dual mode, returns the first enabled and configured live provider (SerpApi preferred,
+    then DataBlue) so single-provider maintenance tasks (snapshots, offer refresh, price refresh)
+    continue working instead of silently returning awaiting_api_configuration.
+    """
     cfg = settings or get_settings()
     provider_key = cfg.product_provider.strip().lower()
     if provider_key in ("datablue", "datablue_service"):
@@ -48,6 +53,15 @@ def get_external_provider(settings: Optional[Settings] = None) -> Optional[BaseP
         return SerpApiService(cfg)
     if provider_key == "rapidapi":
         return RapidApiProductProvider(cfg)
+    if provider_key == "dual":
+        if getattr(cfg, "serpapi_enabled", True):
+            serp = SerpApiService(cfg)
+            if serp.is_configured():
+                return serp
+        if getattr(cfg, "datablue_enabled", True):
+            datablue = DataBlueService(cfg)
+            if datablue.is_configured():
+                return datablue
     return None
 
 
@@ -116,11 +130,17 @@ def upsert_external_product(
     base_slug = _slugify(f"{item.source_provider}-{item.external_id}-{item.title[:48]}")
 
     if not product:
+        import hashlib
+        existing_slug = db.scalar(select(Product.id).where(Product.slug == base_slug).limit(1))
+        final_slug = base_slug
+        if existing_slug is not None:
+            suffix = hashlib.sha256(f"{item.source_provider}:{item.external_id}:{item.title}".encode("utf-8")).hexdigest()[:8]
+            final_slug = f"{base_slug[:270]}-{suffix}"
         product = Product(
             external_id=item.external_id,
             source_provider=item.source_provider,
             title=item.title[:300],
-            slug=base_slug,
+            slug=final_slug,
             brand=item.brand[:120],
             category=item.category[:80],
             description=item.description,
@@ -137,6 +157,7 @@ def upsert_external_product(
         product.review_count = item.review_count or product.review_count
         if item.image_url:
             product.image_url = item.image_url
+        product.updated_at = now
         db.flush()
 
     seen_store_ids = set()

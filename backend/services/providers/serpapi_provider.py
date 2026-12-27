@@ -1,5 +1,6 @@
 """SerpApi Google Shopping product data adapter with multi-store comparison and variant grouping."""
 
+import hashlib
 import logging
 import re
 from typing import Any, Dict, List, Optional
@@ -88,6 +89,25 @@ def _clean_store_name(raw_source: str, url: Optional[str] = None) -> Optional[st
     return normalize_approved_store(raw_source, url=url)
 
 
+_USED_OR_REFURB_RE = re.compile(
+    r"\b(refurbished|renewed|pre[\s-]?owned|second[\s-]?hand|open[\s-]?box|unboxed|used\s+condition)\b",
+    re.IGNORECASE,
+)
+
+
+def _stable_id(seed: str) -> str:
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+
+
+def _parse_review_count(raw_reviews: Any) -> int:
+    if raw_reviews is None:
+        return 0
+    if isinstance(raw_reviews, (int, float)):
+        return max(0, int(raw_reviews))
+    digits = re.sub(r"[^\d]", "", str(raw_reviews))
+    return int(digits) if digits else 0
+
+
 def _extract_variant_key(title: str, brand: str) -> str:
     """
     Extract a unique variant key based on Brand, Core Model, Storage, and Color.
@@ -109,14 +129,14 @@ def _extract_variant_key(title: str, brand: str) -> str:
     ]
     color = ""
     for c in color_candidates:
-        if c in clean:
+        if re.search(rf"\b{re.escape(c)}\b", clean):
             color = c.replace(" ", "-").replace("grey", "gray")
             break
 
     # 3. Clean core product title without storage, ram, color, or ecommerce fluff
     core_clean = re.sub(r"\b\d+\s*(?:gb|tb)\s*(?:ram)?\b", " ", clean)
     for c in color_candidates:
-        core_clean = core_clean.replace(c, " ")
+        core_clean = re.sub(rf"\b{re.escape(c)}\b", " ", core_clean)
     core_clean = re.sub(r"[^\w\s-]", " ", core_clean)
 
     stopwords = {
@@ -270,6 +290,10 @@ class SerpApiProductProvider(BaseProductProvider):
             if not title or price is None or price <= 0:
                 continue
 
+            # Strictly exclude refurbished, renewed, and second-hand listings
+            if row.get("second_hand_condition") or _USED_OR_REFURB_RE.search(title):
+                continue
+
             old_price = _extract_price(row.get("extracted_old_price") or row.get("old_price"))
             discount = None
             if old_price and old_price > price:
@@ -293,20 +317,18 @@ class SerpApiProductProvider(BaseProductProvider):
             variant_key = _extract_variant_key(title, brand)
 
             # Unique Google Shopping identifier
-            raw_ext_id = str(row.get("product_id") or row.get("position") or abs(hash(title)))
+            raw_ext_id = str(row.get("product_id") or row.get("position") or _stable_id(title))
 
             # Image resolution
             image_url = row.get("thumbnail") or row.get("images", [None])[0]
 
             # Delivery & availability
             delivery_info = row.get("delivery") or row.get("shipping") or "Standard delivery"
-            condition = row.get("second_hand_condition")
-            availability = "In Stock" if not condition else f"Condition: {condition}"
+            availability = "In Stock"
 
             # Rating & reviews
             rating = _extract_price(row.get("rating"))
-            raw_reviews = row.get("reviews")
-            review_count = int(raw_reviews) if raw_reviews and str(raw_reviews).isdigit() else 0
+            review_count = _parse_review_count(row.get("reviews"))
 
             # Highlights & specifications
             extensions = row.get("extensions") or []

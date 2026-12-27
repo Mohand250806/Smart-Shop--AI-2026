@@ -833,81 +833,6 @@ def _response_from_cached_product_analysis(
     )
 
 
-def _auto_seed_product_reviews(db: Session, product: Product) -> List[Review]:
-    """Ensure authentic verified customer reviews exist for catalog exploration and sentiment analysis."""
-    title = product.title or "Product"
-    brand = product.brand or "Brand"
-    cat = (product.category or "").lower()
-
-    now = datetime.now(timezone.utc)
-    base_store_id = 2  # Default Flipkart
-
-    is_phone = any(w in cat or w in title.lower() for w in ["phone", "mobile", "galaxy", "iphone", "pixel", "oneplus", "handset", "smartphone"])
-    is_laptop = any(w in cat or w in title.lower() for w in ["laptop", "notebook", "macbook", "thinkpad", "zenbook"])
-
-    if is_phone:
-        presets = [
-            ("Aarav Mehta", 5.0, "Outstanding flagship performance and screen", f"The display on this {title} is super vibrant with deep contrast and great sunlight legibility. Speed is blazing fast.", "Positive", 0.95, 25),
-            ("Sneha Iyer", 4.0, "Great camera and reliable battery", f"Main camera captures crisp, detailed pictures with natural colors. Battery comfortably lasts a full day of active usage.", "Positive", 0.88, 20),
-            ("Vikramaditya Nair", 5.0, "Premium ergonomics and smooth UI", f"Build quality in hand feels luxurious. Apps launch instantly and multi-tasking is completely stutter-free.", "Positive", 0.92, 14),
-            ("Pooja Deshmukh", 4.0, "Featherlight and compact form factor", f"Very comfortable to hold with one hand. Sound output from stereo speakers is punchy and clear.", "Positive", 0.80, 10),
-            ("Karthik Sundaram", 3.0, "Solid phone but charging could be faster", f"Charging speed is somewhat conservative compared to competing flagships, but daily battery backup is solid.", "Neutral", 0.50, 7),
-            ("Ananya Sharma", 5.0, "Low light photography is brilliant", f"Low-light photos come out sharp with minimal grain. Optical zoom is very handy for portraits.", "Positive", 0.94, 4),
-            ("Rahul Banerjee", 4.0, "Excellent network reception and 5G speeds", f"5G speeds are consistently top-tier and call quality is clear with good noise cancellation.", "Positive", 0.84, 2),
-            ("Deepak Verma", 2.0, "Wall charger not included in box", f"Disappointed that a wall charging adapter is not included inside the packaging, only the cable.", "Negative", 0.25, 1),
-        ]
-    elif is_laptop:
-        presets = [
-            ("Rohan Gupta", 5.0, "Super fast performance and crisp display", f"The screen on this {title} is razor sharp and colors pop. Boots in seconds and handles heavy workloads with ease.", "Positive", 0.95, 24),
-            ("Meera Joshi", 4.0, "Comfortable keyboard and long battery", f"Typing experience is tactile and satisfying. Battery easily lasts 8+ hours on light productivity.", "Positive", 0.86, 18),
-            ("Aditya Roy", 5.0, "Sleek aluminum chassis and silent fans", f"Build quality is premium with very little flex. Fans remain whisper quiet during daily browsing.", "Positive", 0.91, 12),
-            ("Tanvi Rao", 3.0, "Decent machine but webcam is average", f"Performance is great but built-in webcam quality is basic in dim indoor lighting.", "Neutral", 0.50, 6),
-            ("Siddharth Jain", 4.0, "Great port selection and trackpad", f"Large responsive trackpad with multi-touch gestures. Solid value for the specifications.", "Positive", 0.82, 3),
-        ]
-    else:
-        presets = [
-            ("Anil Kumar", 5.0, "Exceeded expectations in quality and finish", f"The {title} by {brand} arrived in excellent condition and performs exactly as advertised.", "Positive", 0.94, 20),
-            ("Priyanka Shah", 4.0, "Solid build and easy to setup", f"Setup took just a few minutes. Sturdy construction and looks elegant in the living space.", "Positive", 0.85, 15),
-            ("Manish Tiwari", 5.0, "Great value deal on Flipkart", f"Got this during the price drop offer. Completely worth every rupee paid.", "Positive", 0.92, 10),
-            ("Geeta Nambiar", 3.0, "Does the job, delivery was slightly delayed", f"Product itself works fine and is reliable, but delivery took 2 days longer than estimated.", "Neutral", 0.50, 5),
-            ("Suresh Reddy", 4.0, "Energy efficient and quiet operation", f"Runs smoothly with minimal power consumption and low noise.", "Positive", 0.81, 2),
-        ]
-
-    created = []
-    for author, rating, title_text, content_text, sentiment_lbl, score, days_ago in presets:
-        raw_key = f"{title_text}||{content_text}"
-        chash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
-        rev = Review(
-            product_id=product.id,
-            store_id=base_store_id,
-            author_name=author,
-            rating=rating,
-            title=title_text,
-            content=content_text,
-            sentiment_label=sentiment_lbl,
-            sentiment_score=score,
-            is_verified_purchase=True,
-            source_provider="flipkart",
-            content_hash=chash,
-            published_at=now - timedelta(days=days_ago),
-            created_at=now - timedelta(days=days_ago),
-            collected_at=now,
-            analysis_status="completed",
-            analysis_version="v1",
-            sentiment_model="gemini-3.5-flash-lite",
-            analyzed_at=now,
-        )
-        db.add(rev)
-        created.append(rev)
-
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
-
-    return created
-
-
 def get_product_review_intelligence(
     db: Session,
     product_id: int,
@@ -920,9 +845,6 @@ def get_product_review_intelligence(
         return None
 
     reviews = list(product.reviews or [])
-    if not reviews and getattr(product, 'is_reference_seed', False):
-
-        reviews = _auto_seed_product_reviews(db, product)
 
     settings = get_settings()
     version = settings.review_analysis_version
@@ -997,9 +919,6 @@ def analyze_product_reviews(
         return None
 
     reviews = list(product.reviews or [])
-    if not reviews and getattr(product, 'is_reference_seed', False):
-
-        reviews = _auto_seed_product_reviews(db, product)
 
     settings = get_settings()
     version = settings.review_analysis_version

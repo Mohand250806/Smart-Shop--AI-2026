@@ -11,6 +11,7 @@ Assigned stores:
 8. JioMart
 """
 
+import hashlib
 import logging
 import re
 from typing import Any, Dict, List, Optional
@@ -98,6 +99,25 @@ def _guess_brand(title: str) -> str:
     return cleaned_first.capitalize() if cleaned_first else "Generic"
 
 
+_USED_OR_REFURB_RE = re.compile(
+    r"\b(refurbished|renewed|pre[\s-]?owned|second[\s-]?hand|open[\s-]?box|unboxed|used\s+condition)\b",
+    re.IGNORECASE,
+)
+
+
+def _stable_id(seed: str) -> str:
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+
+
+def _parse_review_count(raw_reviews: Any) -> int:
+    if raw_reviews is None:
+        return 0
+    if isinstance(raw_reviews, (int, float)):
+        return max(0, int(raw_reviews))
+    digits = re.sub(r"[^\d]", "", str(raw_reviews))
+    return int(digits) if digits else 0
+
+
 def _extract_variant_key(title: str, brand: str) -> str:
     """
     Extract a unique variant key based on Brand, Core Model, Storage, Capacity/Size, and Color.
@@ -122,7 +142,7 @@ def _extract_variant_key(title: str, brand: str) -> str:
     ]
     color = ""
     for c in color_candidates:
-        if c in clean:
+        if re.search(rf"\b{re.escape(c)}\b", clean):
             color = c.replace(" ", "-").replace("grey", "gray")
             break
 
@@ -130,7 +150,7 @@ def _extract_variant_key(title: str, brand: str) -> str:
     core_clean = re.sub(r"\b\d+\s*(?:gb|tb)\s*(?:ram)?\b", " ", clean)
     core_clean = re.sub(r"\b\d+\s*(?:l|litre|litres|kg|inch|cm)\b", " ", core_clean)
     for c in color_candidates:
-        core_clean = core_clean.replace(c, " ")
+        core_clean = re.sub(rf"\b{re.escape(c)}\b", " ", core_clean)
     core_clean = re.sub(r"[^\w\s-]", " ", core_clean)
 
     stopwords = {
@@ -301,6 +321,10 @@ class SerpApiService(BaseProductProvider):
             if not title or price is None or price <= 0:
                 continue
 
+            # Strictly exclude refurbished, renewed, and second-hand listings
+            if row.get("second_hand_condition") or _USED_OR_REFURB_RE.search(title):
+                continue
+
             # Save top unique multi-source listings for immersive seller-offer fallback
             tok = row.get("immersive_product_page_token")
             if tok and row.get("multiple_sources") and len(immersive_candidates) < 3:
@@ -311,7 +335,7 @@ class SerpApiService(BaseProductProvider):
                         {
                             "token": tok,
                             "title": title,
-                            "product_id": str(row.get("product_id") or abs(hash(title))),
+                            "product_id": str(row.get("product_id") or _stable_id(title)),
                             "thumbnail": row.get("thumbnail"),
                             "rating": _extract_price(row.get("rating")),
                             "reviews": row.get("reviews"),
@@ -343,16 +367,14 @@ class SerpApiService(BaseProductProvider):
 
             brand = _guess_brand(title)
             variant_key = _extract_variant_key(title, brand)
-            raw_ext_id = str(row.get("product_id") or row.get("position") or abs(hash(title)))
+            raw_ext_id = str(row.get("product_id") or row.get("position") or _stable_id(title))
 
             image_url = row.get("thumbnail") or (row.get("images", [None])[0] if isinstance(row.get("images"), list) else None)
             delivery_info = row.get("delivery") or row.get("shipping") or "Standard delivery"
-            condition = row.get("second_hand_condition")
-            availability = "In Stock" if not condition else f"Condition: {condition}"
+            availability = "In Stock"
 
             rating = _extract_price(row.get("rating"))
-            raw_reviews = row.get("reviews")
-            review_count = int(raw_reviews) if raw_reviews and str(raw_reviews).isdigit() else 0
+            review_count = _parse_review_count(row.get("reviews"))
 
             extensions = row.get("extensions") or []
             specs_dict = {
@@ -473,7 +495,7 @@ class SerpApiService(BaseProductProvider):
                 continue
 
             title = (pr.get("title") or cand.get("title") or "").strip()
-            if not title:
+            if not title or _USED_OR_REFURB_RE.search(title):
                 continue
             brand = (pr.get("brand") or "").strip() or _guess_brand(title)
             variant_key = _extract_variant_key(title, brand)
@@ -482,8 +504,7 @@ class SerpApiService(BaseProductProvider):
             image_url = (thumbnails[0] if isinstance(thumbnails, list) and thumbnails else None) or cand.get("thumbnail")
 
             rating = _extract_price(pr.get("rating") or cand.get("rating"))
-            raw_reviews = pr.get("reviews") or cand.get("reviews")
-            review_count = int(raw_reviews) if raw_reviews and str(raw_reviews).isdigit() else 0
+            review_count = _parse_review_count(pr.get("reviews") or cand.get("reviews"))
 
             about = pr.get("about_the_product") or {}
             specs_dict: Dict[str, Any] = {
@@ -562,7 +583,7 @@ class SerpApiService(BaseProductProvider):
             else:
                 desc = (about.get("description") if isinstance(about, dict) else None) or f"{title} available across verified Indian retailers."
                 grouped[variant_key] = NormalizedProduct(
-                    external_id=str(cand.get("product_id") or abs(hash(title))),
+                    external_id=str(cand.get("product_id") or _stable_id(title)),
                     source_provider=self.name,
                     title=title,
                     brand=brand,

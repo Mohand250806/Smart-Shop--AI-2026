@@ -127,7 +127,7 @@ def generate_gemini_reply(
         timeout_client = (
             genai.Client(
                 api_key=api_key,
-                http_options=genai_types.HttpOptions(timeout=12000),
+                http_options=genai_types.HttpOptions(timeout=20000),
             )
             if api_key
             else None

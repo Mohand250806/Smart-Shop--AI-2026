@@ -204,10 +204,20 @@ export default function CopilotMessage({
             {/* Assistant Action Bar: Copy, Regenerate, Timestamp */}
             {!message.isError && message.content && (
               <div className="flex items-center justify-between pt-1 text-[11px] font-mono text-slate-500">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   {timeLabel && <span>{timeLabel}</span>}
                   {message.isMock && (
                     <span className="text-[#A78BFA]">• Local Mock Preview</span>
+                  )}
+                  {!message.isMock && message.providerUsed === 'gemini' && (
+                    <span className="text-[#06B6D4]">
+                      • Gemini{message.modelUsed ? ` (${message.modelUsed})` : ''}
+                    </span>
+                  )}
+                  {!message.isMock && message.providerUsed === 'catalog-fallback' && (
+                    <span className="text-amber-400">
+                      • Catalog Summary (AI temporarily unavailable)
+                    </span>
                   )}
                 </div>
 

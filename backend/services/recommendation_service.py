@@ -406,6 +406,8 @@ def get_related_recommendations_for_product(
         if p.id == target.id:
             continue
         summary = _summarize_product(p)
+        if not summary.lowest_store_name or not is_approved_store(summary.lowest_store_name) or summary.lowest_price is None:
+            continue
         if p.category.lower() == target.category.lower():
             sc, reasons, limits = _score_candidate(
                 p, summary, "similar", [], reference_product=target, reference_price=target_summary.lowest_price

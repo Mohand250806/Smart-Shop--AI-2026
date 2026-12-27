@@ -8,6 +8,7 @@ os.environ["PRODUCT_PROVIDER"] = "database"
 os.environ["SERPAPI_API_KEY"] = ""
 os.environ["DATABLUE_API_KEY"] = ""
 os.environ["PRODUCT_DATA_API_KEY"] = ""
+os.environ["YOUTUBE_API_KEY"] = ""
 os.environ["PRICE_SNAPSHOT_SCHEDULER_ENABLED"] = "false"
 os.environ["AI_PROVIDER"] = "gemini"
 

@@ -109,7 +109,7 @@ def _extract_variant_key(title: str, brand: str) -> str:
     ]
     color = ""
     for c in color_candidates:
-        if c in clean:
+        if re.search(rf"\b{re.escape(c)}\b", clean):
             color = c.replace(" ", "-").replace("grey", "gray")
             break
 
@@ -117,7 +117,7 @@ def _extract_variant_key(title: str, brand: str) -> str:
     core_clean = re.sub(r"\b\d+\s*(?:gb|tb)\s*(?:ram)?\b", " ", clean)
     core_clean = re.sub(r"\b\d+\s*(?:l|litre|litres|kg|inch|cm)\b", " ", core_clean)
     for c in color_candidates:
-        core_clean = core_clean.replace(c, " ")
+        core_clean = re.sub(rf"\b{re.escape(c)}\b", " ", core_clean)
     core_clean = re.sub(r"[^\w\s-]", " ", core_clean)
 
     stopwords = {
@@ -171,6 +171,8 @@ def _merge_product_offers(
 
     # Merge specifications
     if secondary_prod.specs_json:
+        if primary_prod.specs_json is None:
+            primary_prod.specs_json = {}
         primary_prod.specs_json.update(secondary_prod.specs_json)
 
     primary_prod.source_provider = "dual"
@@ -238,7 +240,9 @@ class ProductOrchestrator:
                     Product.updated_at >= cutoff,
                 )
             ) or 0
-            if cached_count >= 1:
+            # Require at least 2 fresh matching products before bypassing live providers
+            # so a single stale/partial cached item cannot mask complete multi-store results.
+            if cached_count >= 2:
                 logger.info("Found %d fresh cached products in PostgreSQL for '%s'. Reusing cache.", cached_count, cache_query)
                 cached_res = search_database_products(
                     db=db,

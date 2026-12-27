@@ -81,7 +81,7 @@ export default function ComparePage() {
         const scoreMap = {};
         scoreResults.forEach(({ id, score }) => {
           if (score && score.data_coverage_percent >= 40 && score.total_score > 0) {
-            scoreMap[id] = Number((score.total_score / 10).toFixed(1));
+            scoreMap[id] = Number(Number(score.total_score).toFixed(1));
           } else {
             scoreMap[id] = null;
           }
@@ -320,7 +320,7 @@ export default function ComparePage() {
                               isTop ? 'text-[#10B981]' : 'text-[#06B6D4]'
                             }`}
                           >
-                            {sc.toFixed(1)} / 10
+                            {sc.toFixed(1)} / 100
                           </span>
                           {isTop && (
                             <span className="badge badge--mint">

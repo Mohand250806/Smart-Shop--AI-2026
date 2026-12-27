@@ -92,7 +92,7 @@ def check_session_ownership(
                 detail="You do not have permission to access this conversation.",
             )
     else:
-        if session.guest_session_id and guest_session_id and session.guest_session_id != guest_session_id:
+        if not guest_session_id or not session.guest_session_id or session.guest_session_id != guest_session_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You do not have permission to access this guest conversation.",
@@ -320,18 +320,6 @@ async def stream_copilot_chat(
             "to activate the AI Copilot."
         )
         logger.warning("Copilot chat invoked without GEMINI_API_KEY configured.")
-        with SessionLocal() as db:
-            asst_record = ChatMessage(
-                session_id=conv_id,
-                role="assistant",
-                content=err_msg,
-                provider_used="gemini",
-                model_used=active_model,
-                recommended_product_ids_json=[],
-            )
-            db.add(asst_record)
-            db.commit()
-
         yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
         yield f"data: {json.dumps({'type': 'done', 'conversation_id': conv_id, 'full_text': err_msg, 'aborted': False})}\n\n"
         return
@@ -435,8 +423,9 @@ async def stream_copilot_chat(
         yield f"data: {json.dumps({'type': 'error', 'error': err_msg})}\n\n"
         accumulated_text = err_msg
 
-    # Persist assistant message to PostgreSQL database (preserving text even if generation stopped early)
-    if accumulated_text.strip():
+    # Persist assistant message to PostgreSQL database only for real model output
+    # (including partial streamed text when the user stopped generation early)
+    if (stream_successful or aborted_by_client) and accumulated_text.strip():
         try:
             with SessionLocal() as db:
                 asst_record = ChatMessage(

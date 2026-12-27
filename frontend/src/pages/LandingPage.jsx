@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate, Link } from 'react-router-dom';
 import {
   Search,
   ArrowRight,
@@ -29,8 +29,18 @@ import Footer from '../components/Footer';
 
 export default function LandingPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const heroSearchInputRef = useRef(null);
   const [heroSearchQuery, setHeroSearchQuery] = useState('');
+
+  useEffect(() => {
+    if (location.hash) {
+      const target = document.getElementById(location.hash.slice(1));
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  }, [location.hash]);
 
   const handleHeroSearchSubmit = (e) => {
     e.preventDefault();

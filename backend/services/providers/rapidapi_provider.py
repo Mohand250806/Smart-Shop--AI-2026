@@ -1,5 +1,6 @@
 """RapidAPI Real-Time Product Search adapter."""
 
+import hashlib
 import logging
 import re
 from typing import Any, Optional
@@ -134,7 +135,7 @@ class RapidApiProductProvider(BaseProductProvider):
             photos = item.get("product_photos") or []
             normalized.append(
                 NormalizedProduct(
-                    external_id=str(item.get("product_id") or abs(hash(title))),
+                    external_id=str(item.get("product_id") or hashlib.sha256(title.encode("utf-8")).hexdigest()[:16]),
                     source_provider=self.name,
                     title=title,
                     brand=(title.split()[0] if title.split() else "Generic"),

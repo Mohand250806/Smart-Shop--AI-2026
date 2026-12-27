@@ -161,12 +161,35 @@ def detect_chat_intent(message: str) -> str:
         return "price_check"
 
     parsed = parse_shopping_query(message)
-    non_search_greetings = {"hi", "hello", "hey", "hii", "thanks", "thank you", "ok", "okay"}
-    if lower in non_search_greetings:
+    cleaned_alpha = re.sub(r"[^a-z0-9\s]", " ", lower).strip()
+    cleaned_alpha = re.sub(r"\s+", " ", cleaned_alpha)
+    non_search_greetings = {
+        "hi", "hello", "hey", "hii", "hiii", "yo", "namaste",
+        "good morning", "good afternoon", "good evening",
+        "thanks", "thank you", "thx", "ok", "okay", "bye", "goodbye",
+        "who are you", "what can you do", "help", "help me",
+    }
+    has_shopping_constraints = bool(
+        parsed.inferred_max_price
+        or parsed.inferred_min_price
+        or parsed.inferred_brand
+        or parsed.inferred_category
+    )
+    if cleaned_alpha in non_search_greetings:
         return "general"
 
-    is_conceptual = lower.startswith(("what is ", "what does ", "how does ", "explain ", "why do "))
-    if is_conceptual and not parsed.inferred_max_price and not parsed.inferred_min_price and not parsed.inferred_brand:
+    if not has_shopping_constraints and re.match(
+        r"^(hi|hello|hey|hii|good morning|good afternoon|good evening)\b",
+        cleaned_alpha,
+    ):
+        if any(
+            phrase in cleaned_alpha
+            for phrase in ("introduce yourself", "who are you", "what can you do", "how can you help", "smartshop")
+        ) or len(cleaned_alpha.split()) <= 3:
+            return "general"
+
+    is_conceptual = lower.startswith(("what is ", "what does ", "how does ", "explain ", "why do ", "who are ", "what can you "))
+    if is_conceptual and not has_shopping_constraints:
         return "general"
 
     return "product_search"

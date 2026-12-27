@@ -116,6 +116,13 @@ class GeminiAIProvider(BaseAIProvider):
                     parsed_json=parsed,
                     usage={},
                 )
+            except genai_errors.ClientError as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+                low = str(exc).lower()
+                if any(k in low for k in ("api key", "api_key_invalid", "permission", "unauthorized", "401", "403")):
+                    logger.warning("Gemini auth error on %s; aborting fallback loop.", model_to_try)
+                    break
+                logger.warning("Gemini model %s client error: %s. Trying next candidate.", model_to_try, type(exc).__name__)
             except Exception as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
                 logger.warning("Gemini model %s failed: %s. Trying next candidate.", model_to_try, type(exc).__name__)
