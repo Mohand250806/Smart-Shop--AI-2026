@@ -774,11 +774,14 @@ def generate_ai_product_review_insights(
     lowest_price = min(valid_prices) if valid_prices else None
 
     mgr = ai_manager or get_ai_manager()
+    from services.spec_service import _extract_verified_map
+
+    verified_specs = _extract_verified_map(product.specs_json if isinstance(product.specs_json, dict) else {})
     prompt = build_ai_product_review_insights_prompt(
         product_title=product.title,
         brand=product.brand,
         category=detected_cat,
-        specs=product.specs_json if isinstance(product.specs_json, dict) else {},
+        specs=verified_specs,
         price_inr=lowest_price,
         description=product.description,
         expected_aspects=expected_aspect_names,

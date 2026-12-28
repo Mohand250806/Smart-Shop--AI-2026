@@ -404,6 +404,20 @@ class DataBlueService(BaseProductProvider):
                     description=item.get("description") or f"{title} from {canonical_store}.",
                     image_url=image_url,
                     specs_json={
+                        **{
+                            key: item[key]
+                            for key in (
+                                "features",
+                                "feature",
+                                "specifications",
+                                "specification",
+                                "attributes",
+                                "product_attributes",
+                                "technical_details",
+                                "details",
+                            )
+                            if item.get(key) is not None
+                        },
                         "variant_key": variant_key,
                         "source_store": canonical_store,
                         "provider": self.name,

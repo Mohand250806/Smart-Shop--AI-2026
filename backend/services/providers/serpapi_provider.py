@@ -337,6 +337,9 @@ class SerpApiProductProvider(BaseProductProvider):
                 "variant_key": variant_key,
                 "source_engine": "google_shopping",
             }
+            for field in ("features", "specifications", "attributes", "product_attributes", "technical_details"):
+                if row.get(field):
+                    specs_dict[field] = row[field]
             if row.get("snippet"):
                 specs_dict["snippet"] = row.get("snippet")
 

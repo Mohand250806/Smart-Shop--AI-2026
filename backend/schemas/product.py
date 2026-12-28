@@ -192,11 +192,19 @@ class OfferRefreshResponse(BaseModel):
     notice: Optional[str] = None
 
 
+class SpecSourceRef(BaseModel):
+    title: str
+    url: Optional[str] = None
+    source_type: str = "web_grounded"  # database | retailer_feed | web_grounded | ai_model
+
+
 class SpecAttributeItem(BaseModel):
     key: str
     label: str
     value: str
     source: str  # verified | ai_assisted | unavailable
+    source_label: Optional[str] = None
+    source_url: Optional[str] = None
 
 
 class SpecSectionResponse(BaseModel):
@@ -208,23 +216,28 @@ class StructuredSpecificationsResponse(BaseModel):
     product_id: int
     product_title: str
     category: str
+    model_variant_matched: Optional[str] = None
     sections: List[SpecSectionResponse] = []
     verified_count: int = 0
     ai_assisted_count: int = 0
     unavailable_count: int = 0
     missing_field_keys: List[str] = []
+    needs_ai_completion: bool = False
     ai_status: str = "not_requested"
     provider_used: str = "none"
     model_used: str = "none"
+    web_grounded: bool = False
+    sources: List[SpecSourceRef] = []
     cached: bool = False
     completed_at: Optional[datetime] = None
     disclaimer: str = (
         "Verified values come directly from PostgreSQL/retailer feeds. "
-        "AI-Assisted values were completed by Gemini for this exact model and never overwrite verified specs."
+        "AI-Assisted values were retrieved by Gemini for this exact model and variant and never overwrite verified specs."
     )
     notice: Optional[str] = None
 
 
 class CompleteSpecsRequest(BaseModel):
     force: bool = False
+    auto_triggered: bool = False
     preferred_provider: Optional[str] = "gemini"

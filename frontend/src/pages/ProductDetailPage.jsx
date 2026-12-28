@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   BellPlus,
@@ -56,36 +56,7 @@ const TABS = [
 ];
 
 function formatProductSpecifications(rawSpecs, product) {
-  if (!rawSpecs || typeof rawSpecs !== 'object') {
-    return {};
-  }
-
-  // Check if rawSpecs is already categorized (nested objects)
-  const isCategorized = Object.values(rawSpecs).some(
-    (v) => v && typeof v === 'object' && !Array.isArray(v)
-  );
-
-  if (isCategorized) {
-    const cleanCategorized = {};
-    for (const [cat, items] of Object.entries(rawSpecs)) {
-      if (items && typeof items === 'object' && !Array.isArray(items)) {
-        const cleanItems = {};
-        for (const [k, v] of Object.entries(items)) {
-          if (!['provider', 'variant_key', 'source_store'].includes(k.toLowerCase())) {
-            cleanItems[k] = String(v);
-          }
-        }
-        if (Object.keys(cleanItems).length > 0) {
-          cleanCategorized[cat] = cleanItems;
-        }
-      }
-    }
-    if (Object.keys(cleanCategorized).length > 0) {
-      return cleanCategorized;
-    }
-  }
-
-  // Filter out internal metadata keys & empty arrays
+  if (!rawSpecs || typeof rawSpecs !== 'object') return {};
   const INTERNAL_KEYS = new Set([
     'provider',
     'variant_key',
@@ -95,19 +66,64 @@ function formatProductSpecifications(rawSpecs, product) {
     'serpapi_product_id',
     'external_id',
     'product_id',
+    '_ai_spec_completion',
   ]);
   const filteredFlat = {};
-  for (const [k, v] of Object.entries(rawSpecs)) {
-    if (INTERNAL_KEYS.has(k.toLowerCase())) continue;
-    if (v === null || v === undefined || v === '') continue;
-    if (Array.isArray(v) && v.length === 0) continue;
-    filteredFlat[k] = Array.isArray(v) ? v.join(', ') : String(v);
-  }
+  const cleanValue = (value) => {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+    if (typeof value === 'string') {
+      const text = value.trim();
+      if (!text || /^(?:null|undefined|n\/a|not available)$/i.test(text)) return '';
+      if (/^\s*[\[{]/.test(text) || /\[object object\]/i.test(text)) return '';
+      return text;
+    }
+    return typeof value === 'number' ? String(value) : '';
+  };
+  const add = (key, value) => {
+    const name = String(key || '').trim();
+    const normalized = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    if (!name || INTERNAL_KEYS.has(normalized) || normalized.startsWith('_')) return;
+    const val = cleanValue(value);
+    if (val && !filteredFlat[name]) filteredFlat[name] = val;
+  };
+  const walk = (node, parent = '') => {
+    if (typeof node === 'string') {
+      const text = node.trim();
+      if (/^[\[{]/.test(text)) {
+        try { walk(JSON.parse(text), parent); } catch { /* Opaque text is never rendered as an object. */ }
+      } else if (parent && text.includes(':')) {
+        const [label, ...rest] = text.split(':');
+        if (label.trim() && rest.join(':').trim()) add(label, rest.join(':'));
+      } else if (parent) add(parent, text);
+      return;
+    }
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => {
+        if (item && typeof item === 'object' && !Array.isArray(item)) {
+          const label = item.title || item.name || item.label || item.key || item.attribute;
+          const value = item.value ?? item.description ?? item.text;
+          if (label && value !== undefined) add(label, value);
+          else walk(item, parent);
+        } else if (typeof item === 'string') walk(item, parent || `Feature ${index + 1}`);
+      });
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    const label = node.title || node.name || node.label || node.key || node.attribute;
+    const value = node.value ?? node.description ?? node.text;
+    if (label && value !== undefined) { add(label, value); return; }
+    Object.entries(node).forEach(([key, child]) => {
+      if (INTERNAL_KEYS.has(key.toLowerCase())) return;
+      if (child && typeof child === 'object') walk(child, '');
+      else if (['features', 'feature', 'specifications', 'attributes', 'details'].includes(key.toLowerCase())) walk(child, '');
+      else add(key, child);
+    });
+  };
+  walk(rawSpecs);
 
   // Only return factual product specifications — never invent missing specs
-  if (Object.keys(filteredFlat).length === 0) {
-    return {};
-  }
+  if (Object.keys(filteredFlat).length === 0) return {};
 
   // Group flat keys into standard ecommerce sections
   const categories = {
@@ -179,6 +195,7 @@ export default function ProductDetailPage() {
   const [alertModalOpen, setAlertModalOpen] = useState(false);
   const [cartAdded, setCartAdded] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
+  const autoSpecRequestRef = useRef('');
 
   const { toggleCompare, isInCompare, maxItems } = useCompare();
   const { toggleWishlist, isWishlisted, createPriceAlert } = useWorkspace();
@@ -262,6 +279,28 @@ export default function ProductDetailPage() {
   useEffect(() => {
     loadDetail();
   }, [loadDetail]);
+
+  useEffect(() => {
+    if (!product || !structuredSpecs?.needs_ai_completion) return;
+    const requestKey = `${product.id}:${structuredSpecs.missing_field_keys?.join(',') || ''}`;
+    if (autoSpecRequestRef.current === requestKey) return;
+    autoSpecRequestRef.current = requestKey;
+    setCompletingSpecs(true);
+    completeProductSpecifications(product.id, {
+      force: false,
+      auto_triggered: true,
+      preferred_provider: 'gemini',
+    })
+      .then((res) => {
+        if (autoSpecRequestRef.current === requestKey) setStructuredSpecs(res);
+      })
+      .catch((err) => {
+        if (autoSpecRequestRef.current === requestKey) addToast(err.message || 'Automatic specification lookup failed. You can retry below.', 'danger');
+      })
+      .finally(() => {
+        if (autoSpecRequestRef.current === requestKey) setCompletingSpecs(false);
+      });
+  }, [product, structuredSpecs, addToast]);
 
   useEffect(() => {
     if (activeTab === 'intelligence' && !aiExplain && !explaining && product) {
@@ -660,7 +699,15 @@ export default function ProductDetailPage() {
                 </p>
               </div>
 
-              {structuredSpecs?.missing_field_keys?.length > 0 && (
+              {completingSpecs && (
+                <div className="flex items-center gap-2 text-xs text-indigo-700 dark:text-indigo-300" role="status" aria-live="polite">
+                  <span className="inline-block animate-spin" aria-hidden="true">◌</span>
+                  Gemini is checking reliable sources for this exact product and variant…
+                </div>
+              )}
+
+              {structuredSpecs?.missing_field_keys?.length > 0 &&
+                (structuredSpecs.needs_ai_completion || structuredSpecs.ai_status !== 'connected') && (
                 <Button
                   variant="primary"
                   size="sm"
@@ -671,7 +718,9 @@ export default function ProductDetailPage() {
                   <span>
                     {completingSpecs
                       ? 'Completing Specs...'
-                      : `Complete ${structuredSpecs.missing_field_keys.length} Missing Specs with Gemini`}
+                      : structuredSpecs.ai_status !== 'not_requested'
+                        ? 'Retry Gemini Specification Lookup'
+                        : `Complete ${structuredSpecs.missing_field_keys.length} Missing Specs with Gemini`}
                   </span>
                 </Button>
               )}

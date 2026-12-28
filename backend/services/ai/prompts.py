@@ -403,6 +403,8 @@ def build_ai_product_review_insights_prompt(
         "- NEVER write as if quoting real customers ('Customers report...', 'Buyers say...', 'I bought this...'). "
         "Use accurate analytical phrasing such as 'The <model> is positioned to offer...', 'Based on its specifications...', 'Prospective buyers should note...'.\n"
         "- NEVER fabricate customer review counts, star ratings, store names, discounts, or unverified numeric benchmarks.\n"
+        "- Make technical claims only when the claim is directly supported by 'verified_specs'; do not infer specs from a model name, category, or Gemini's general knowledge.\n"
+        "- If verified_specs do not support a technical claim, omit that claim and describe the uncertainty plainly.\n"
         "- Write EVERY field as complete, meaningful, grammatically correct sentences (NO single words, NO keyword lists, NO fragments).\n"
         "- Analyze EVERY category-specific aspect listed in 'category_aspects_to_cover' inside 'aspect_analyses'.\n"
         "- Tailor EVERY sentence specifically to this exact product title, brand, model, and category.\n"
@@ -419,24 +421,48 @@ def build_spec_completion_prompt(
     category: str,
     verified_specs: Dict[str, Any],
     missing_fields: List[Dict[str, str]],
+    description: Optional[str] = None,
+    store_context: Optional[List[Dict[str, str]]] = None,
 ) -> str:
-    """Create a strict Gemini prompt to fill only missing category-specific technical specifications."""
-    payload = {
+    """Create a strict, web-groundable Gemini prompt for exact-variant technical specification retrieval."""
+    payload: Dict[str, Any] = {
         "exact_product_title": product_title,
         "brand": brand,
-        "category": category,
+        "detected_category": category,
         "already_verified_specs": verified_specs,
         "missing_fields_to_complete": missing_fields,
     }
+    if description:
+        payload["product_description"] = str(description)[:600]
+    if store_context:
+        payload["known_store_listings"] = store_context[:5]
+
     return (
-        "You are a factual product specification specialist for SMARTSHOP AI.\n"
-        "Complete ONLY the missing technical specification fields listed below for the EXACT product model and variant.\n\n"
+        "You are a factual technical specification researcher for SMARTSHOP AI.\n"
+        "Your task:\n"
+        "1. Identify the EXACT product name, brand, model number, and variant (RAM/storage/screen size/capacity/colour) from 'exact_product_title'.\n"
+        "2. Use official manufacturer specifications or authoritative product specification sources (via web search when available) to complete ONLY the missing fields listed in 'missing_fields_to_complete'.\n"
+        "3. If this product belongs to a category with important specifications not covered by 'missing_fields_to_complete', include up to 6 concise additional specs inside 'dynamic_specifications'.\n\n"
         "STRICT ACCURACY RULES:\n"
-        "- NEVER mix specifications from a different generation, Pro/Max/Plus/Ultra tier, RAM/storage variant, or screen size.\n"
-        "- NEVER invent, guess, or estimate processor, RAM, storage, battery, dimensions, weight, or energy rating.\n"
-        "- If you are NOT confident about a specific field for this exact model and variant, set its value to exact string \"Not Available\".\n"
-        "- Do NOT include fields that are already listed in 'already_verified_specs'.\n"
-        "- Return a single flat JSON object mapping each missing field's 'key' directly to its concise string value.\n\n"
+        "- Treat Gemini's pretrained/internal knowledge as unverified; only return values supported by retrieved web-search sources.\n"
+        "- Prefer the manufacturer's official specifications page; use an authorized retailer listing only when an official source is unavailable.\n"
+        "- NEVER mix specifications from a different generation, Pro/Max/Plus/Ultra/FE tier, RAM/storage variant, capacity, or screen size.\n"
+        "- NEVER invent, guess, or estimate processor, RAM, storage, battery, refresh rate, dimensions, weight, or energy rating.\n"
+        "- If a field cannot be verified reliably for this EXACT model and variant, set its value to exact string \"Not Available\".\n"
+        "- Do NOT return fields already listed in 'already_verified_specs'.\n"
+        "- Every value must be a concise, readable plain text string (never nested JSON, dictionaries, or arrays).\n"
+        "- Include only URLs present in your actual search results. If search grounding is unavailable, return Not Available for every requested specification.\n"
+        "- Keep the exact brand, model, and variant in matched_model; do not substitute a similar product.\n\n"
         f"Input (JSON):\n{json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
-        "Return ONLY valid JSON: {\"field_key\": \"value or Not Available\", ...}"
+        "Return ONLY valid JSON matching this structure:\n"
+        "{\n"
+        '  "matched_model": "Exact Brand Model & Variant",\n'
+        '  "specifications": {\n'
+        '    "field_key": {"value": "concise text or Not Available", "source_label": "Official source name or null", "source_url": "https://... or null"}\n'
+        "  },\n"
+        '  "dynamic_specifications": [\n'
+        '    {"section": "Group Name", "label": "Attribute Name", "value": "Readable text", "source_label": "Source or null", "source_url": "https://... or null"}\n'
+        "  ],\n"
+        '  "sources": [{"title": "Source Page Title", "url": "https://..."}]\n'
+        "}"
     )

@@ -168,6 +168,7 @@ def complete_product_specifications_ai(
         db=db,
         product_id=product_id,
         force=req.force,
+        auto_triggered=req.auto_triggered,
         preferred_provider=req.preferred_provider or "gemini",
         ai_manager=ai_manager,
     )

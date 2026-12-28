@@ -18,6 +18,8 @@ class AIRequest:
     response_schema: Optional[Dict[str, Any]] = None
     max_tokens: int = 1024
     temperature: float = 0.25
+    enable_web_search: bool = False
+    timeout_seconds: Optional[float] = None
 
 
 @dataclass
@@ -31,6 +33,8 @@ class AIResponse:
     usage: Dict[str, Any] = field(default_factory=dict)
     attempts: List[Dict[str, str]] = field(default_factory=list)
     error_reason: Optional[str] = None
+    sources: List[Dict[str, str]] = field(default_factory=list)
+    grounded: bool = False
 
 
 class BaseAIProvider(ABC):
