@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from database.session import get_db
 from schemas.product import (
+    CompleteSpecsRequest,
     MultiProductCompareResponse,
     OfferCategorySummary,
     OfferRefreshResponse,
@@ -15,6 +16,12 @@ from schemas.product import (
     ProviderInfoResponse,
     StoreComparisonResponse,
     StoreResponse,
+    StructuredSpecificationsResponse,
+)
+from services.ai.ai_manager import AIManager, get_ai_manager
+from services.spec_service import (
+    complete_missing_specifications,
+    get_structured_specifications,
 )
 from services.catalog_service import (
     compare_products_by_ids,
@@ -130,6 +137,43 @@ def compare_product_store_prices(
     if not comparison:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
     return comparison
+
+
+@router.get("/products/{product_id}/specifications", response_model=StructuredSpecificationsResponse)
+def get_product_specifications(
+    product_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+):
+    """Return organized category-specific specifications marking verified vs AI-assisted vs unavailable."""
+    specs = get_structured_specifications(db, product_id)
+    if not specs:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
+    return specs
+
+
+@router.post(
+    "/products/{product_id}/specifications/complete",
+    response_model=StructuredSpecificationsResponse,
+    dependencies=[Depends(enforce_rate_limit)],
+)
+def complete_product_specifications_ai(
+    product_id: int = Path(..., ge=1),
+    payload: Optional[CompleteSpecsRequest] = Body(default=None),
+    db: Session = Depends(get_db),
+    ai_manager: AIManager = Depends(get_ai_manager),
+):
+    """Use Gemini AI to complete strictly missing specifications without overwriting verified data."""
+    req = payload or CompleteSpecsRequest()
+    specs = complete_missing_specifications(
+        db=db,
+        product_id=product_id,
+        force=req.force,
+        preferred_provider=req.preferred_provider or "gemini",
+        ai_manager=ai_manager,
+    )
+    if not specs:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
+    return specs
 
 
 @router.get("/stores", response_model=List[StoreResponse])

@@ -28,6 +28,7 @@ import PriceAlertModal from '../components/PriceAlertModal';
 import StoreBadge, { getStoreDetails } from '../components/StoreBadge';
 import DealScannerWidget from '../components/DealScannerWidget';
 import ProductImageGallery from '../components/ProductImageGallery';
+import ProductCard from '../components/ProductCard';
 import ReviewIntelligenceSection from '../components/ReviewIntelligenceSection';
 import PriceHistoryChart from '../components/PriceHistoryChart';
 import { Spinner } from '../components/Loader';
@@ -37,10 +38,12 @@ import { useToast } from '../context/ToastContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import {
+  completeProductSpecifications,
   explainProductWithAI,
   fetchBuyAdvice,
   fetchPriceIntelligence,
   fetchProductDetail,
+  fetchProductSpecifications,
   fetchRelatedRecommendations,
   fetchSmartScore,
 } from '../services/api';
@@ -162,6 +165,9 @@ export default function ProductDetailPage() {
   const [selectedVariant, setSelectedVariant] = useState(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [relatedRecs, setRelatedRecs] = useState(null);
+  const [structuredSpecs, setStructuredSpecs] = useState(null);
+  const [completingSpecs, setCompletingSpecs] = useState(false);
+  const [recTab, setRecTab] = useState('recommended');
   const [priceIntel, setPriceIntel] = useState(null);
   const [smartScore, setSmartScore] = useState(null);
   const [buyAdvice, setBuyAdvice] = useState(null);
@@ -197,13 +203,15 @@ export default function ProductDetailPage() {
     setLoading(true);
     setError('');
     setAiExplain(null);
+    setStructuredSpecs(null);
     try {
-      const [detailData, relData, intelData, scoreData, adviceData] = await Promise.all([
+      const [detailData, relData, intelData, scoreData, adviceData, specsData] = await Promise.all([
         fetchProductDetail(id),
         fetchRelatedRecommendations(id, 4).catch(() => null),
         fetchPriceIntelligence(id).catch(() => null),
         fetchSmartScore(id).catch(() => null),
         fetchBuyAdvice(id).catch(() => null),
+        fetchProductSpecifications(id).catch(() => null),
       ]);
       setProduct(detailData);
       const initVariant =
@@ -215,12 +223,41 @@ export default function ProductDetailPage() {
       setPriceIntel(intelData);
       setSmartScore(scoreData);
       setBuyAdvice(adviceData);
+      setStructuredSpecs(specsData);
+      setRecTab('recommended');
     } catch (err) {
       setError(err.message || 'Unable to load product details.');
     } finally {
       setLoading(false);
     }
   }, [id]);
+
+  const handleCompleteSpecsWithAI = useCallback(async () => {
+    if (!product || completingSpecs) return;
+    setCompletingSpecs(true);
+    try {
+      const res = await completeProductSpecifications(product.id, {
+        force: false,
+        preferred_provider: 'gemini',
+      });
+      setStructuredSpecs(res);
+      if (res.ai_status === 'connected') {
+        addToast(
+          res.notice || `Completed missing specifications with ${res.provider_used}.`,
+          'mint'
+        );
+      } else {
+        addToast(
+          res.notice || 'Gemini API is not configured; verified specs preserved.',
+          'amber'
+        );
+      }
+    } catch (err) {
+      addToast(err.message || 'Could not complete missing specifications.', 'danger');
+    } finally {
+      setCompletingSpecs(false);
+    }
+  }, [product, completingSpecs, addToast]);
 
   useEffect(() => {
     loadDetail();
@@ -590,13 +627,121 @@ export default function ProductDetailPage() {
           ))}
         </div>
 
-        {/* Tab 1: Full Technical Specifications (Flipkart & Amazon E-Commerce Standard) */}
+        {/* Tab 1: Intelligent Category-Specific Technical Specifications */}
         {activeTab === 'specs' && (
-          <div role="tabpanel" aria-labelledby="tab-specs" className="space-y-6">
-            {(() => {
+          <div role="tabpanel" aria-labelledby="tab-specs" className="space-y-5">
+            {/* Summary & Gemini Spec Completion Header */}
+            <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#18181B] border border-slate-200/90 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 font-bold">
+                    {structuredSpecs?.category || product.category}
+                  </span>
+                  {structuredSpecs && (
+                    <>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-semibold">
+                        ✓ {structuredSpecs.verified_count} Verified
+                      </span>
+                      {structuredSpecs.ai_assisted_count > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-cyan-50 dark:bg-cyan-950/50 border border-cyan-200 dark:border-cyan-800 text-cyan-700 dark:text-cyan-300 font-semibold">
+                          ✦ {structuredSpecs.ai_assisted_count} AI-Assisted
+                        </span>
+                      )}
+                      {structuredSpecs.unavailable_count > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400">
+                          {structuredSpecs.unavailable_count} Not Available
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                  Verified values come from PostgreSQL &amp; retailer feeds; AI-Assisted values never overwrite verified specifications.
+                </p>
+              </div>
+
+              {structuredSpecs?.missing_field_keys?.length > 0 && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={completingSpecs}
+                  onClick={handleCompleteSpecsWithAI}
+                >
+                  <Sparkles size={14} aria-hidden="true" />
+                  <span>
+                    {completingSpecs
+                      ? 'Completing Specs...'
+                      : `Complete ${structuredSpecs.missing_field_keys.length} Missing Specs with Gemini`}
+                  </span>
+                </Button>
+              )}
+            </div>
+
+            {structuredSpecs?.notice && (
+              <div className="px-4 py-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/50 text-xs text-indigo-800 dark:text-indigo-200">
+                {structuredSpecs.notice}
+              </div>
+            )}
+
+            {structuredSpecs?.sections?.length > 0 ? (
+              structuredSpecs.sections.map((sectionObj) => (
+                <div
+                  key={sectionObj.section}
+                  className="rounded-2xl border border-slate-200/90 dark:border-zinc-800 overflow-hidden bg-white dark:bg-[#18181B] shadow-2xs"
+                >
+                  <div className="px-5 py-3.5 bg-slate-50/90 dark:bg-zinc-900/90 border-b border-slate-200/80 dark:border-zinc-800 flex items-center justify-between">
+                    <h3 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-800 dark:text-zinc-200 flex items-center gap-2">
+                      <span className="w-1.5 h-3.5 rounded-full bg-indigo-600 dark:bg-indigo-400" />
+                      <span>{sectionObj.section}</span>
+                    </h3>
+                    <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
+                      {sectionObj.attributes.length} attributes
+                    </span>
+                  </div>
+
+                  <div className="divide-y divide-slate-100 dark:divide-zinc-800/70 text-xs font-sans">
+                    {sectionObj.attributes.map((attr) => (
+                      <div
+                        key={attr.key}
+                        className="grid grid-cols-1 sm:grid-cols-12 py-3 px-5 hover:bg-slate-50/60 dark:hover:bg-zinc-900/40 transition-colors gap-1 sm:gap-4 items-center"
+                      >
+                        <div className="sm:col-span-4 font-medium text-slate-500 dark:text-zinc-400">
+                          {attr.label}
+                        </div>
+                        <div className="sm:col-span-6 font-semibold leading-relaxed">
+                          <span
+                            className={
+                              attr.source === 'unavailable'
+                                ? 'text-slate-400 dark:text-zinc-500 italic font-normal'
+                                : 'text-slate-900 dark:text-white'
+                            }
+                          >
+                            {attr.value}
+                          </span>
+                        </div>
+                        <div className="sm:col-span-2 sm:text-right">
+                          {attr.source === 'verified' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
+                              Verified
+                            </span>
+                          ) : attr.source === 'ai_assisted' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-cyan-50 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800/60">
+                              AI-Assisted
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono text-slate-400 dark:text-zinc-500 bg-slate-100 dark:bg-zinc-800">
+                              N/A
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))
+            ) : (() => {
               const categorized = formatProductSpecifications(combinedSpecs, product);
               const categories = Object.entries(categorized);
-
               if (categories.length === 0) {
                 return (
                   <div className="p-8 rounded-2xl bg-white dark:bg-[#18181B] border border-slate-200/90 dark:border-zinc-800 text-center">
@@ -606,13 +751,11 @@ export default function ProductDetailPage() {
                   </div>
                 );
               }
-
               return categories.map(([categoryName, fields]) => (
                 <div
                   key={categoryName}
                   className="rounded-2xl border border-slate-200/90 dark:border-zinc-800 overflow-hidden bg-white dark:bg-[#18181B] shadow-2xs"
                 >
-                  {/* Category Header */}
                   <div className="px-5 py-3.5 bg-slate-50/90 dark:bg-zinc-900/90 border-b border-slate-200/80 dark:border-zinc-800 flex items-center justify-between">
                     <h3 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-800 dark:text-zinc-200 flex items-center gap-2">
                       <span className="w-1.5 h-3.5 rounded-full bg-indigo-600 dark:bg-indigo-400" />
@@ -622,8 +765,6 @@ export default function ProductDetailPage() {
                       {Object.keys(fields).length} attributes
                     </span>
                   </div>
-
-                  {/* Flipkart / Amazon 2-Column Table */}
                   <div className="divide-y divide-slate-100 dark:divide-zinc-800/70 text-xs font-sans">
                     {Object.entries(fields).map(([fieldName, val]) => (
                       <div
@@ -844,6 +985,92 @@ export default function ProductDetailPage() {
             )}
           </div>
         )}
+      </section>
+
+      {/* Dynamic Product Recommendations (4 Categories) */}
+      <section
+        aria-labelledby="related-recs-heading"
+        className="rounded-2xl bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-white/[0.08] p-5 sm:p-6 space-y-5 shadow-2xs"
+      >
+        <div className="flex flex-wrap items-end justify-between gap-3 pb-3 border-b border-slate-100 dark:border-white/[0.06]">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-50 dark:bg-[#06B6D4]/15 border border-cyan-200 dark:border-[#06B6D4]/30 text-cyan-700 dark:text-[#06B6D4] text-[11px] font-mono font-bold">
+              <Sparkles className="w-3 h-3" aria-hidden="true" />
+              <span>Smart Recommendations</span>
+            </div>
+            <h2 id="related-recs-heading" className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white font-display">
+              Recommended Alternatives for {product.brand} {relatedRecs?.category || product.category}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Dynamically matched by category, price range, brand, specifications, features, and ratings from verified catalog products.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Recommendation categories">
+            {[
+              { id: 'recommended', label: 'Recommended Products', count: relatedRecs?.recommended_products?.length || 0 },
+              { id: 'similar', label: 'Similar Products', count: relatedRecs?.similar_products?.length || 0 },
+              { id: 'alternatives', label: 'Alternative Brands', count: relatedRecs?.alternative_brands?.length || 0 },
+              { id: 'price_range', label: 'Similar Price Range', count: relatedRecs?.similar_price_range?.length || 0 },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={recTab === t.id}
+                onClick={() => setRecTab(t.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  recTab === t.id
+                    ? 'bg-indigo-600 dark:bg-[#06B6D4] text-white dark:text-[#050508]'
+                    : 'bg-slate-100 dark:bg-[#131722] text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-zinc-800'
+                }`}
+              >
+                {t.label} ({t.count})
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {(() => {
+          const activeList =
+            recTab === 'similar'
+              ? relatedRecs?.similar_products || []
+              : recTab === 'alternatives'
+                ? relatedRecs?.alternative_brands || []
+                : recTab === 'price_range'
+                  ? relatedRecs?.similar_price_range || []
+                  : relatedRecs?.recommended_products || [];
+
+          if (!activeList.length) {
+            return (
+              <EmptyState
+                icon={Layers}
+                title="No relevant recommendations found"
+                description={
+                  relatedRecs?.notice ||
+                  `No verified ${relatedRecs?.category || product.category} products match this recommendation view right now. We never fabricate product records or recommend unrelated items.`
+                }
+              />
+            );
+          }
+
+          return (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {activeList.map((rec) => (
+                <div key={rec.product.id} className="flex flex-col gap-2">
+                  <ProductCard product={rec.product} />
+                  {rec.reasons?.length > 0 && (
+                    <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131722] border border-slate-200/70 dark:border-white/[0.06] text-[11px] text-slate-600 dark:text-slate-400 space-y-0.5">
+                      {rec.reasons.slice(0, 2).map((reason, idx) => (
+                        <div key={idx} className="truncate">• {reason}</div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          );
+        })()}
       </section>
 
       {/* Customer Review Sentiment & YouTube Creator Reviews */}

@@ -190,3 +190,41 @@ class OfferRefreshResponse(BaseModel):
     offers_created: int = 0
     skipped_duplicates: int = 0
     notice: Optional[str] = None
+
+
+class SpecAttributeItem(BaseModel):
+    key: str
+    label: str
+    value: str
+    source: str  # verified | ai_assisted | unavailable
+
+
+class SpecSectionResponse(BaseModel):
+    section: str
+    attributes: List[SpecAttributeItem] = []
+
+
+class StructuredSpecificationsResponse(BaseModel):
+    product_id: int
+    product_title: str
+    category: str
+    sections: List[SpecSectionResponse] = []
+    verified_count: int = 0
+    ai_assisted_count: int = 0
+    unavailable_count: int = 0
+    missing_field_keys: List[str] = []
+    ai_status: str = "not_requested"
+    provider_used: str = "none"
+    model_used: str = "none"
+    cached: bool = False
+    completed_at: Optional[datetime] = None
+    disclaimer: str = (
+        "Verified values come directly from PostgreSQL/retailer feeds. "
+        "AI-Assisted values were completed by Gemini for this exact model and never overwrite verified specs."
+    )
+    notice: Optional[str] = None
+
+
+class CompleteSpecsRequest(BaseModel):
+    force: bool = False
+    preferred_provider: Optional[str] = "gemini"

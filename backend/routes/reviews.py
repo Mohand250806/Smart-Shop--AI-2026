@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from database.session import get_db
 from schemas.review import (
+    AIProductInsightsResponse,
     AnalyzeReviewsRequest,
     AnalyzeTranscriptRequest,
     ProductVideosResponse,
@@ -19,6 +20,7 @@ from services.ai.ai_manager import AIManager, get_ai_manager
 from services.review_intelligence_service import (
     analyze_product_reviews,
     analyze_single_review,
+    generate_ai_product_review_insights,
     get_product_review_intelligence,
     list_product_reviews,
 )
@@ -50,6 +52,9 @@ def get_product_reviews(
         default=None,
         pattern="^(all|positive|negative|neutral|mixed|unknown|Positive|Negative|Neutral|Mixed|Unknown)$",
     ),
+    star_rating: Optional[int] = Query(default=None, ge=1, le=5),
+    search: Optional[str] = Query(default=None, max_length=120),
+    store_id: Optional[int] = Query(default=None, ge=1),
     sort_by: str = Query(
         default="date_desc",
         pattern="^(date_desc|date_asc|rating_desc|rating_asc)$",
@@ -58,11 +63,14 @@ def get_product_reviews(
     page_size: int = Query(default=10, ge=1, le=50),
     db: Session = Depends(get_db),
 ):
-    """List paginated customer reviews filtered by sentiment label and sorted by date or rating."""
+    """List paginated customer reviews filtered by sentiment, star rating, store, or text search."""
     res = list_product_reviews(
         db=db,
         product_id=product_id,
         sentiment=sentiment,
+        star_rating=star_rating,
+        search=search,
+        store_id=store_id,
         sort_by=sort_by,
         page=page,
         page_size=page_size,
@@ -90,6 +98,34 @@ def trigger_review_analysis(
         product_id=product_id,
         force=req.force,
         preferred_provider=req.preferred_provider,
+        ai_manager=ai_manager,
+    )
+    if not res:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
+    return res
+
+
+@router.post(
+    "/products/{product_id}/ai-review-insights",
+    response_model=AIProductInsightsResponse,
+    dependencies=[Depends(enforce_rate_limit)],
+)
+def create_ai_product_review_insights(
+    product_id: int = Path(..., ge=1),
+    payload: Optional[AnalyzeReviewsRequest] = Body(default=None),
+    db: Session = Depends(get_db),
+    ai_manager: AIManager = Depends(get_ai_manager),
+):
+    """Generate (or retrieve cached) Gemini AI-Generated Product Insights.
+
+    Clearly distinguished from genuine customer reviews; never fabricates counts or ratings.
+    """
+    req = payload or AnalyzeReviewsRequest()
+    res = generate_ai_product_review_insights(
+        db=db,
+        product_id=product_id,
+        force=req.force,
+        preferred_provider=req.preferred_provider or "gemini",
         ai_manager=ai_manager,
     )
     if not res:

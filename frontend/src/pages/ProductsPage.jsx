@@ -17,7 +17,7 @@ import StoreBadge, { getStoreDetails } from '../components/StoreBadge';
 import { ProductGridSkeleton } from '../components/Loader';
 import { EmptyState, ErrorState } from '../components/StateViews';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { fetchBrands, fetchCategories, searchProducts } from '../services/api';
+import { fetchBrands, fetchCategories, fetchRelatedRecommendations, searchProducts } from '../services/api';
 import { SHOPPING_CATEGORIES } from '../utils/formatters';
 
 const PLATFORMS = [
@@ -47,6 +47,7 @@ export default function ProductsPage() {
   const [result, setResult] = useState({ items: [], total: 0, provider_used: 'database', notice: '' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [queryRecs, setQueryRecs] = useState(null);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [feedbackSent, setFeedbackSent] = useState(false);
 
@@ -127,6 +128,14 @@ export default function ProductsPage() {
         page_size: 20,
       });
       setResult(data);
+      const topItem = (data?.items || [])[0];
+      if ((q.trim() || category !== 'all') && topItem?.id) {
+        fetchRelatedRecommendations(topItem.id, 4)
+          .then(setQueryRecs)
+          .catch(() => setQueryRecs(null));
+      } else {
+        setQueryRecs(null);
+      }
     } catch (err) {
       setError(err.message || 'Failed to load products.');
     } finally {
@@ -443,6 +452,33 @@ export default function ProductsPage() {
                   <ProductCard key={item.id} product={item} />
                 ))}
               </div>
+
+              {/* Dynamic Query-Based Product Recommendations */}
+              {queryRecs && (queryRecs.recommended_products?.length > 0 || queryRecs.alternative_brands?.length > 0) && (
+                <section
+                  aria-label="Recommended Alternatives"
+                  className="mt-8 p-5 rounded-2xl bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-white/[0.08] space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                        Recommended &amp; Alternative {queryRecs.category || 'Products'}
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Dynamically matched for &ldquo;{queryRecs.product_title}&rdquo;
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    {(queryRecs.alternative_brands?.length > 0
+                      ? queryRecs.alternative_brands
+                      : queryRecs.recommended_products
+                    ).slice(0, 4).map((rec) => (
+                      <ProductCard key={rec.product.id} product={rec.product} />
+                    ))}
+                  </div>
+                </section>
+              )}
 
               {/* Bottom Feedback Banner (As seen in Buyhatke screenshot) */}
               <div className="mt-8 p-4 rounded-2xl bg-indigo-50/60 dark:bg-zinc-800/60 border border-indigo-100 dark:border-zinc-700/80 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">

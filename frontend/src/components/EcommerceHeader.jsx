@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Search,
   Bot,
@@ -17,8 +17,13 @@ import {
   LayoutDashboard,
   TrendingDown,
   Youtube,
+  LogIn,
+  LogOut,
+  UserPlus,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useCompare } from '../context/CompareContext';
+import { useToast } from '../context/ToastContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 
 const SECTION_NAV_LINKS = [
@@ -50,8 +55,17 @@ const SECTION_NAV_LINKS = [
 
 export default function EcommerceHeader() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const { user, logout } = useAuth();
+  const { addToast } = useToast();
   const { compareIds } = useCompare();
   const { wishlistItems, unreadCount } = useWorkspace();
+
+  const handleLogout = async () => {
+    await logout();
+    addToast('Signed out successfully.', 'cyan');
+    navigate('/');
+  };
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(() => {
@@ -156,13 +170,54 @@ export default function EcommerceHeader() {
             )}
           </Link>
 
-          {/* User Profile */}
+          {/* Authentication / User Profile */}
+          {user ? (
+            <div className="hidden sm:flex items-center gap-1.5 pl-1">
+              <Link
+                to="/profile"
+                title={`Account: ${user.full_name}`}
+                className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#131722] border border-slate-200 dark:border-white/[0.1] hover:border-indigo-400 dark:hover:border-[#06B6D4]/50 text-xs font-semibold text-slate-800 dark:text-slate-100 transition-colors max-w-[160px]"
+              >
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-gradient-to-tr from-[#8B5CF6] to-[#06B6D4] text-[10px] font-bold text-white uppercase">
+                  {(user.full_name || user.email || 'U').slice(0, 1)}
+                </span>
+                <span className="truncate">{user.full_name?.split(' ')[0] || 'Account'}</span>
+              </Link>
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Sign Out"
+                aria-label="Sign Out"
+                className="p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="hidden sm:flex items-center gap-1.5 pl-1">
+              <Link
+                to="/login"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#131722] hover:border-indigo-400 dark:hover:border-[#06B6D4]/50 hover:text-indigo-600 dark:hover:text-[#06B6D4] transition-colors"
+              >
+                <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Login</span>
+              </Link>
+              <Link
+                to="/signup"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-[#8B5CF6] to-[#06B6D4] hover:opacity-95 transition-opacity shadow-sm"
+              >
+                <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Sign Up</span>
+              </Link>
+            </div>
+          )}
+
           <Link
-            to="/profile"
-            title="Profile & Settings"
-            className="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#131722] hover:text-slate-900 dark:hover:text-white transition-colors"
+            to={user ? '/profile' : '/login'}
+            title={user ? 'Account & Settings' : 'Login'}
+            className="sm:hidden p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#131722] hover:text-slate-900 dark:hover:text-white transition-colors"
           >
-            <User className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+            <User className="w-4 h-4" />
           </Link>
 
           {/* Dark / Light Theme Toggle */}
@@ -224,7 +279,7 @@ export default function EcommerceHeader() {
 
       {/* Mobile Sub-Navigation Tray */}
       {mobileMenuOpen && (
-        <div className="md:hidden p-4 border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0D1017] animate-fade-in">
+        <div className="md:hidden p-4 border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0D1017] animate-fade-in space-y-3">
           <div className="grid grid-cols-2 gap-2">
             {SECTION_NAV_LINKS.map((item) => {
               const Icon = item.icon;
@@ -247,6 +302,51 @@ export default function EcommerceHeader() {
                 </Link>
               );
             })}
+          </div>
+
+          <div className="pt-2 border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-2 gap-2">
+            {user ? (
+              <>
+                <Link
+                  to="/profile"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-[#131722] border border-slate-200 dark:border-white/[0.08] text-slate-800 dark:text-slate-100"
+                >
+                  <User className="w-4 h-4" />
+                  <span>{user.full_name?.split(' ')[0] || 'Account'}</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleLogout();
+                  }}
+                  className="flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/50 text-rose-600 dark:text-rose-400 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Sign Out</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <Link
+                  to="/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-white/[0.1] text-slate-800 dark:text-slate-100"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>Login</span>
+                </Link>
+                <Link
+                  to="/signup"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center justify-center gap-2 p-2.5 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-[#8B5CF6] to-[#06B6D4]"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Sign Up</span>
+                </Link>
+              </>
+            )}
           </div>
         </div>
       )}

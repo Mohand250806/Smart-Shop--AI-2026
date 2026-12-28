@@ -106,6 +106,10 @@ class RecommendationResponse(BaseModel):
 class ProductRelatedRecommendationsResponse(BaseModel):
     product_id: int
     product_title: str
+    category: str = ""
+    recommended_products: List[RecommendedProductItem] = []
     similar_products: List[RecommendedProductItem] = []
     alternative_brands: List[RecommendedProductItem] = []
+    similar_price_range: List[RecommendedProductItem] = []
     data_source: str
+    notice: Optional[str] = None

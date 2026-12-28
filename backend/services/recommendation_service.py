@@ -18,9 +18,19 @@ from services.ai.ai_manager import AIManager, get_ai_manager
 from services.ai.base import AIMessage, AIRequest
 from services.ai.prompts import SHOPPING_SYSTEM_PROMPT
 from services.ai.response_parser import extract_json_payload
-from services.catalog_service import _summarize_product
+from services.catalog_service import (
+    CATEGORY_SEARCH_ALIASES,
+    _STRICT_CANDIDATE_PARENT_CATEGORIES,
+    _summarize_product,
+)
 from services.search_nlp import parse_shopping_query
-from utils.product_filters import matches_requested_product_type
+from utils.product_filters import (
+    compute_canonical_variant_key,
+    infer_canonical_category,
+    is_refurbished_product,
+    matches_requested_product_type,
+    normalize_category_name,
+)
 from utils.store_allowlist import is_approved_store
 
 
@@ -69,10 +79,47 @@ def _load_catalog_with_prices(
 ) -> List[Product]:
     stmt = select(Product).options(joinedload(Product.prices).joinedload(ProductPrice.store))
     if category:
-        stmt = stmt.where(func.lower(Product.category) == category.strip().lower())
+        norm_cat = (normalize_category_name(category) or category).strip().lower()
+        exact_cats = list(CATEGORY_SEARCH_ALIASES.get(norm_cat, [norm_cat]))
+        candidate_cats = list(
+            dict.fromkeys(exact_cats + _STRICT_CANDIDATE_PARENT_CATEGORIES.get(norm_cat, []))
+        )
+        stmt = stmt.where(func.lower(Product.category).in_(candidate_cats))
     if brand:
         stmt = stmt.where(func.lower(Product.brand) == brand.strip().lower())
     return list(db.scalars(stmt).unique().all())
+
+
+def _extract_feature_tokens(product: Product) -> set[str]:
+    """Extract meaningful technical spec and feature tokens for similarity comparison."""
+    blob = _text_blob(product)
+    tokens = set(re.findall(r"[a-z0-9]+", blob))
+    # Keep high-signal hardware/feature tokens only
+    signal_patterns = (
+        r"\b(?:5g|4g|lte|oled|amoled|qled|mini\s*led|ltpo|ips|lcd|4k|uhd|fhd|hdr|dolby|"
+        r"120hz|144hz|165hz|90hz|60hz|rtx|gtx|m1|m2|m3|m4|snapdragon|exynos|dimensity|"
+        r"intel|ryzen|i3|i5|i7|i9|ssd|nvme|ddr4|ddr5|anc|ldac|multipoint|bluetooth|"
+        r"front\s*load|top\s*load|inverter|frost\s*free|convertible|steam|heater|"
+        r"running|training|walking|mesh|leather|waterproof|wireless|fast\s*charging|"
+        r"telephoto|ois|ultrawide|webos|android\s*tv|google\s*tv|ios|macos|windows)\b"
+    )
+    matched = {m.group(0).replace(" ", "_") for m in re.finditer(signal_patterns, blob)}
+    for k in ("ram", "storage", "capacity", "energy_rating", "spin_speed", "screen_size"):
+        val = (product.specs_json or {}).get(k)
+        if val:
+            matched.add(f"{k}:{str(val).strip().lower()[:24]}")
+    return matched | (tokens & {"iphone", "galaxy", "pixel", "oneplus", "macbook", "pavilion", "inspiron", "ideapad", "bravia", "pegasus"})
+
+
+def _spec_overlap_score(product: Product, reference_product: Product) -> tuple[float, int]:
+    """Return (0..22 score, shared feature count) between candidate and reference product."""
+    ref_feats = _extract_feature_tokens(reference_product)
+    cand_feats = _extract_feature_tokens(product)
+    if not ref_feats or not cand_feats:
+        return 0.0, 0
+    shared = len(ref_feats & cand_feats)
+    ratio = shared / max(len(ref_feats), 1)
+    return round(min(22.0, ratio * 28.0 + min(shared, 4) * 1.5), 2), shared
 
 
 def _text_blob(product: Product) -> str:
@@ -169,16 +216,44 @@ def _score_candidate(
     elif rec_type == "feature":
         if matched_kw:
             reasons.append(f"Matches requested feature(s): {', '.join(matched_kw)}")
-    elif rec_type in ("similar", "alternative_brands") and reference_product is not None:
-        if product.category == reference_product.category:
-            score += 35.0
-            reasons.append(f"Same category ({product.category})")
-        if rec_type == "alternative_brands" and product.brand.lower() != reference_product.brand.lower():
-            score += 25.0
-            reasons.append(f"Alternative brand ({product.brand} vs {reference_product.brand})")
+    elif rec_type in ("similar", "alternative_brands", "price_range", "recommended") and reference_product is not None:
+        ref_cat = infer_canonical_category(reference_product.title, reference_product.category)
+        cand_cat = infer_canonical_category(product.title, product.category)
+        same_category = cand_cat.lower() == ref_cat.lower()
+        same_brand = (product.brand or "").strip().lower() == (reference_product.brand or "").strip().lower()
+
+        if same_category:
+            score += 45.0
+            reasons.append(f"Same category ({cand_cat})")
+
+        # Price proximity scoring (important for relevant comparisons)
         if reference_price and summary.lowest_price:
             diff_ratio = abs(summary.lowest_price - reference_price) / max(reference_price, 1.0)
-            score += max(0.0, 20.0 * (1.0 - min(diff_ratio, 1.0)))
+            if rec_type == "price_range":
+                score += max(0.0, 45.0 * (1.0 - min(diff_ratio, 1.0)))
+                if diff_ratio <= 0.35:
+                    reasons.append(f"Within {int(round(diff_ratio * 100))}% of selected price")
+            else:
+                score += max(0.0, 25.0 * (1.0 - min(diff_ratio, 1.0)))
+                if diff_ratio <= 0.30:
+                    reasons.append("Similar price tier")
+
+        # Brand relationship scoring
+        if rec_type == "alternative_brands" and not same_brand:
+            score += 32.0
+            reasons.append(f"Alternative brand ({product.brand} vs {reference_product.brand})")
+        elif rec_type == "similar" and same_brand:
+            score += 12.0
+            reasons.append(f"Same brand ({product.brand}) model")
+
+        # Specs & feature overlap
+        spec_pts, shared_count = _spec_overlap_score(product, reference_product)
+        score += spec_pts
+        if shared_count >= 2:
+            reasons.append(f"Shares {shared_count} technical specs/features")
+
+        # Trim rating dominance so relevance beats raw rating alone
+        score -= rating * 6.0  # Net rating contribution becomes rating * 6 instead of * 12
 
     if not specs:
         limitations.append("Detailed hardware specifications are limited in catalog")
@@ -388,12 +463,39 @@ def generate_recommendations(
     )
 
 
+def _deduplicate_scored_items(items: List[RecommendedProductItem], target_v_key: str) -> List[RecommendedProductItem]:
+    """Deduplicate recommended items by canonical variant key and product ID."""
+    seen_ids: set[int] = set()
+    seen_vkeys: set[str] = {target_v_key} if target_v_key and "::" in target_v_key else set()
+    unique: List[RecommendedProductItem] = []
+    for item in items:
+        pid = item.product.id
+        if pid in seen_ids:
+            continue
+        raw_vkey = (item.product.specs_json or {}).get("variant_key") if isinstance(item.product.specs_json, dict) else None
+        v_key = str(raw_vkey).strip().lower() if raw_vkey else compute_canonical_variant_key(item.product.title, item.product.brand)
+        if v_key and "::" in v_key and v_key in seen_vkeys:
+            continue
+        seen_ids.add(pid)
+        if v_key and "::" in v_key:
+            seen_vkeys.add(v_key)
+        unique.append(item)
+    return unique
+
+
 def get_related_recommendations_for_product(
     db: Session,
     product_id: int,
     limit: int = 4,
 ) -> Optional[ProductRelatedRecommendationsResponse]:
-    """Return deterministic similar products and alternative-brand suggestions for a product."""
+    """Return dynamic, category-strict recommendations across 4 buckets for a selected product.
+
+    Buckets:
+    - recommended_products: best overall relevant picks
+    - similar_products: closest technical/category matches (same or competing brand)
+    - alternative_brands: competing brands in the same canonical product category
+    - similar_price_range: same-category products within a close price band (±40%)
+    """
     target = db.scalars(
         select(Product)
         .options(joinedload(Product.prices).joinedload(ProductPrice.store))
@@ -401,45 +503,104 @@ def get_related_recommendations_for_product(
     ).unique().first()
     if not target:
         return None
-    all_products = _load_catalog_with_prices(db, category=target.category)
 
     target_summary = _summarize_product(target)
-    similar_items: List[RecommendedProductItem] = []
-    alt_brand_items: List[RecommendedProductItem] = []
+    target_price = target_summary.lowest_price
+    target_canon_cat = infer_canonical_category(target.title, target.category)
+    target_v_key = compute_canonical_variant_key(target.title, target.brand)
 
+    all_products = _load_catalog_with_prices(db, category=target_canon_cat)
+
+    # Strict category, refurbished, and approved-store gating
+    valid_candidates: List[Tuple[Product, ProductSummaryResponse]] = []
     for p in all_products:
         if p.id == target.id:
             continue
-        summary = _summarize_product(p)
-        if not summary.lowest_store_name or not is_approved_store(summary.lowest_store_name) or summary.lowest_price is None:
+        if is_refurbished_product(p.title):
             continue
-        if p.category.lower() == target.category.lower():
-            sc, reasons, limits = _score_candidate(
-                p, summary, "similar", [], reference_product=target, reference_price=target_summary.lowest_price
+        cand_canon_cat = infer_canonical_category(p.title, p.category)
+        if cand_canon_cat.lower() != target_canon_cat.lower():
+            continue
+        if not matches_requested_product_type(
+            p.title,
+            p.category,
+            raw_query=None,
+            inferred_category=target_canon_cat,
+            specs_json=p.specs_json,
+        ):
+            continue
+        summary = _summarize_product(p)
+        if (
+            not summary.lowest_store_name
+            or not is_approved_store(summary.lowest_store_name)
+            or summary.lowest_price is None
+        ):
+            continue
+        valid_candidates.append((p, summary))
+
+    recommended_items: List[RecommendedProductItem] = []
+    similar_items: List[RecommendedProductItem] = []
+    alt_brand_items: List[RecommendedProductItem] = []
+    price_range_items: List[RecommendedProductItem] = []
+
+    for p, summary in valid_candidates:
+        sc_rec, r_rec, l_rec = _score_candidate(
+            p, summary, "recommended", [], reference_product=target, reference_price=target_price
+        )
+        recommended_items.append(
+            RecommendedProductItem(product=summary, match_score=sc_rec, reasons=r_rec, limitations=l_rec)
+        )
+
+        sc_sim, r_sim, l_sim = _score_candidate(
+            p, summary, "similar", [], reference_product=target, reference_price=target_price
+        )
+        similar_items.append(
+            RecommendedProductItem(product=summary, match_score=sc_sim, reasons=r_sim, limitations=l_sim)
+        )
+
+        if (p.brand or "").strip().lower() != (target.brand or "").strip().lower():
+            sc_alt, r_alt, l_alt = _score_candidate(
+                p, summary, "alternative_brands", [], reference_product=target, reference_price=target_price
             )
-            similar_items.append(
-                RecommendedProductItem(product=summary, match_score=sc, reasons=reasons, limitations=limits)
+            alt_brand_items.append(
+                RecommendedProductItem(product=summary, match_score=sc_alt, reasons=r_alt, limitations=l_alt)
             )
-            if p.brand.lower() != target.brand.lower():
-                sc_alt, r_alt, l_alt = _score_candidate(
-                    p,
-                    summary,
-                    "alternative_brands",
-                    [],
-                    reference_product=target,
-                    reference_price=target_summary.lowest_price,
+
+        if target_price and target_price > 0 and summary.lowest_price is not None:
+            diff_ratio = abs(summary.lowest_price - target_price) / target_price
+            if diff_ratio <= 0.45:
+                sc_pr, r_pr, l_pr = _score_candidate(
+                    p, summary, "price_range", [], reference_product=target, reference_price=target_price
                 )
-                alt_brand_items.append(
-                    RecommendedProductItem(product=summary, match_score=sc_alt, reasons=r_alt, limitations=l_alt)
+                price_range_items.append(
+                    RecommendedProductItem(product=summary, match_score=sc_pr, reasons=r_pr, limitations=l_pr)
                 )
 
-    similar_items.sort(key=lambda i: -i.match_score)
-    alt_brand_items.sort(key=lambda i: -i.match_score)
+    recommended_items.sort(key=lambda i: (-i.match_score, i.product.lowest_price or 1e12))
+    similar_items.sort(key=lambda i: (-i.match_score, i.product.lowest_price or 1e12))
+    alt_brand_items.sort(key=lambda i: (-i.match_score, i.product.lowest_price or 1e12))
+    price_range_items.sort(key=lambda i: (-i.match_score, abs((i.product.lowest_price or 0.0) - (target_price or 0.0))))
+
+    recommended_items = _deduplicate_scored_items(recommended_items, target_v_key)[:limit]
+    similar_items = _deduplicate_scored_items(similar_items, target_v_key)[:limit]
+    alt_brand_items = _deduplicate_scored_items(alt_brand_items, target_v_key)[:limit]
+    price_range_items = _deduplicate_scored_items(price_range_items, target_v_key)[:limit]
+
+    notice = None
+    if not recommended_items:
+        notice = (
+            f"No other verified products in the '{target_canon_cat}' category are currently available "
+            "in the catalog for comparison. Search more products to expand recommendations."
+        )
 
     return ProductRelatedRecommendationsResponse(
         product_id=target.id,
         product_title=target.title,
-        similar_products=similar_items[:limit],
-        alternative_brands=alt_brand_items[:limit],
+        category=target_canon_cat,
+        recommended_products=recommended_items,
+        similar_products=similar_items,
+        alternative_brands=alt_brand_items,
+        similar_price_range=price_range_items,
         data_source="PostgreSQL Database Catalog",
+        notice=notice,
     )

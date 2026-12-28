@@ -31,6 +31,12 @@ class ReviewItemResponse(BaseModel):
     analyzed_at: Optional[datetime] = None
 
 
+class StoreOption(BaseModel):
+    store_id: int
+    store_name: str
+    review_count: int = 0
+
+
 class ReviewListResponse(BaseModel):
     product_id: int
     product_title: str
@@ -40,6 +46,8 @@ class ReviewListResponse(BaseModel):
     page_size: int
     total_pages: int
     sentiment_counts: Dict[str, int] = {}
+    rating_counts: Dict[str, int] = {}
+    available_stores: List[StoreOption] = []
 
 
 class ReviewSingleAnalysisResponse(BaseModel):
@@ -72,16 +80,88 @@ class AspectFeedbackSummary(BaseModel):
     recurring_issues: List[str] = []
 
 
+class DynamicAspectAnalysis(BaseModel):
+    key: str
+    name: str
+    sentiment: str = "Not Mentioned"  # Positive | Negative | Mixed | Neutral | Not Mentioned
+    mention_count: Optional[int] = None
+    positive_mentions: int = 0
+    negative_mentions: int = 0
+    neutral_mentions: int = 0
+    explanation: str = ""
+    evidence_available: bool = False
+
+
+class StoreReviewComparisonItem(BaseModel):
+    store_id: Optional[int] = None
+    store_name: str
+    source_provider: str = "database"
+    review_count: int = 0
+    average_rating: Optional[float] = None
+    rated_reviews_count: int = 0
+    positive_count: int = 0
+    neutral_count: int = 0
+    mixed_count: int = 0
+    negative_count: int = 0
+    positive_percentage: float = 0.0
+    negative_percentage: float = 0.0
+    overall_sentiment: str = "Insufficient Data"
+    top_positive_aspects: List[str] = []
+    top_negative_aspects: List[str] = []
+
+
 class AnalyzeReviewsRequest(BaseModel):
     force: bool = False
     preferred_provider: Optional[str] = Field(default=None, pattern="^(groq|gemini)$")
 
 
+class AIReviewOverallSummary(BaseModel):
+    overview: str = ""
+    strengths: str = ""
+    weaknesses: str = ""
+    performance: str = ""
+    build_quality: str = ""
+    value_for_money: str = ""
+
+
+class AIProductInsightsResponse(BaseModel):
+    product_id: int
+    product_title: str
+    category_detected: str = "General"
+    label: str = "AI-Generated Product Insights"
+    disclaimer: str = (
+        "AI-Generated Product Insights based on product specifications and model profile. "
+        "These are NOT genuine customer reviews and do not represent verified buyer counts or ratings."
+    )
+    overall_opinion: str = ""
+    positive_insights: List[str] = []
+    negative_insights: List[str] = []
+    neutral_insights: List[str] = []
+    aspect_analyses: List[DynamicAspectAnalysis] = []
+    overall_summary: AIReviewOverallSummary = AIReviewOverallSummary()
+    final_verdict: str = ""
+    ai_status: str = "not_requested"  # connected | awaiting_api_configuration | error | not_requested
+    provider_used: str = "none"
+    model_used: str = "none"
+    fallback_triggered: bool = False
+    cached: bool = False
+    generated_at: Optional[datetime] = None
+    notice: Optional[str] = None
+
+
 class ReviewIntelligenceResponse(BaseModel):
     product_id: int
     product_title: str
+    category_detected: str = "General"
     status: str  # completed | pending_analysis | insufficient_data
+    data_availability: str = "zero_reviews"  # available | insufficient_reviews | zero_reviews | unavailable
+    ai_generated_label: str = "AI-Generated Review Analysis"
     total_reviews_analyzed: int = 0
+    average_rating: Optional[float] = None
+    rated_reviews_count: int = 0
+    rating_distribution: Dict[str, int] = Field(default_factory=lambda: {"5": 0, "4": 0, "3": 0, "2": 0, "1": 0})
+    catalog_aggregate_rating: Optional[float] = None
+    catalog_aggregate_review_count: int = 0
     positive_count: int = 0
     negative_count: int = 0
     neutral_count: int = 0
@@ -91,11 +171,19 @@ class ReviewIntelligenceResponse(BaseModel):
     negative_sentiment_percentage: float = 0.0
     neutral_sentiment_percentage: float = 0.0
     overall_sentiment: str = "Insufficient Data"
+    overall_opinion: str = ""
+    positive_feedback: List[str] = []
+    negative_feedback: List[str] = []
     main_positive_themes: List[str] = []
     main_negative_themes: List[str] = []
     common_complaints: List[str] = []
     frequently_appreciated_features: List[str] = []
+    aspect_analyses: List[DynamicAspectAnalysis] = []
     aspect_feedback: AspectFeedbackSummary = AspectFeedbackSummary()
+    value_for_money_perception: str = ""
+    customer_satisfaction_summary: str = ""
+    final_verdict: str = ""
+    store_comparison: List[StoreReviewComparisonItem] = []
     important_limitations: List[str] = []
     observed_metrics_source: str = "deterministic_database_aggregation"
     theme_extraction_source: str = "none"
@@ -106,6 +194,7 @@ class ReviewIntelligenceResponse(BaseModel):
     ai_status: str = "not_requested"
     fallback_triggered: bool = False
     cached: bool = False
+    ai_product_insights: Optional[AIProductInsightsResponse] = None
 
 
 class VideoTranscriptAnalysis(BaseModel):

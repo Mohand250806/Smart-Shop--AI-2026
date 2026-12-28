@@ -127,10 +127,56 @@ REVIEW_SENTIMENT_BATCH_SCHEMA: Dict[str, Any] = {
 REVIEW_THEMES_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
+        "overall_opinion": {
+            "type": "string",
+            "description": "Short natural paragraph (2-3 complete sentences) summarizing what customers generally think.",
+        },
+        "positive_feedback": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Complete, grammatically correct sentences explaining what customers appreciate.",
+        },
+        "negative_feedback": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Complete, grammatically correct sentences explaining problems or disadvantages mentioned.",
+        },
         "main_positive_themes": {"type": "array", "items": {"type": "string"}},
         "main_negative_themes": {"type": "array", "items": {"type": "string"}},
-        "common_complaints": {"type": "array", "items": {"type": "string"}},
-        "frequently_appreciated_features": {"type": "array", "items": {"type": "string"}},
+        "common_complaints": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Complete sentences describing recurring customer complaints supported by the reviews.",
+        },
+        "frequently_appreciated_features": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Complete sentences describing features customers frequently praise.",
+        },
+        "aspect_analyses": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "sentiment": {
+                        "type": "string",
+                        "enum": ["Positive", "Negative", "Mixed", "Neutral", "Not Mentioned"],
+                    },
+                    "explanation": {
+                        "type": "string",
+                        "description": "One or two complete, natural sentences summarizing customer feedback for this aspect.",
+                    },
+                },
+                "required": ["name", "sentiment", "explanation"],
+            },
+        },
+        "value_for_money_perception": {"type": "string"},
+        "customer_satisfaction_summary": {"type": "string"},
+        "final_verdict": {
+            "type": "string",
+            "description": "Short paragraph (2-3 complete sentences) explaining overall satisfaction and buyer considerations.",
+        },
         "durability": {"type": "string"},
         "performance": {"type": "string"},
         "battery": {"type": "string"},
@@ -140,17 +186,15 @@ REVIEW_THEMES_SCHEMA: Dict[str, Any] = {
         "recurring_issues": {"type": "array", "items": {"type": "string"}},
     },
     "required": [
+        "overall_opinion",
+        "positive_feedback",
+        "negative_feedback",
         "main_positive_themes",
         "main_negative_themes",
         "common_complaints",
         "frequently_appreciated_features",
-        "durability",
-        "performance",
-        "battery",
-        "build_quality",
-        "value_for_money",
-        "reliability",
-        "recurring_issues",
+        "aspect_analyses",
+        "final_verdict",
     ],
 }
 
@@ -196,12 +240,32 @@ def build_review_themes_prompt(
     product_title: str,
     category: str,
     reviews_payload: List[Dict[str, Any]],
+    expected_aspects: Optional[List[str]] = None,
 ) -> str:
-    """Create an untrusted-data-delimited prompt extracting review themes and product aspects."""
+    """Create a category-aware, sentence-based prompt extracting review intelligence strictly from real reviews."""
+    aspects_list = expected_aspects or [
+        "Product Quality",
+        "Performance",
+        "Ease of Use",
+        "Durability",
+        "Value for Money",
+    ]
     return (
-        f"Extract factual recurring themes and aspect-level customer feedback for '{product_title}' ({category}) "
-        "strictly from the text inside <untrusted_review_data>. If an aspect (such as battery or durability) is not "
-        "discussed in the reviews, explicitly state 'Not mentioned in available reviews.' Do NOT invent metrics.\n\n"
+        f"You are analyzing genuine customer reviews for the {category} product '{product_title}'.\n\n"
+        "WRITING STYLE & QUALITY RULES:\n"
+        "- Write ALL insights as complete, meaningful, grammatically correct natural sentences.\n"
+        "- Do NOT return single-word labels, keyword lists, fragmented phrases, or pipe-separated snippets.\n"
+        "- 'overall_opinion': A short paragraph (2-3 complete sentences) summarizing what customers generally think about this product.\n"
+        "- 'positive_feedback' and 'frequently_appreciated_features': Complete sentences explaining what customers appreciate.\n"
+        "- 'negative_feedback' and 'common_complaints': Complete sentences describing problems, dislikes, or recurring complaints supported by the reviews (return empty list [] if reviews mention no complaints).\n"
+        "- 'aspect_analyses': Evaluate each category-relevant aspect listed below using ONLY evidence from the provided reviews. "
+        "For each aspect, set sentiment to Positive, Negative, Mixed, Neutral, or Not Mentioned, and write 1-2 natural complete sentences explaining what customers said (or state clearly that available reviews do not discuss this aspect).\n"
+        "- 'value_for_money_perception' and 'customer_satisfaction_summary': 1-2 natural complete sentences grounded in the reviews.\n"
+        "- 'final_verdict': A short paragraph (2-3 complete sentences) explaining whether customers are generally satisfied and what prospective buyers should consider.\n"
+        "- Do NOT copy the same generic wording across products; tailor every sentence to the specific product and actual review details.\n"
+        "- Do NOT invent customer opinions, review counts, star ratings, or facts absent from <untrusted_review_data>.\n"
+        "- Also populate 'main_positive_themes' and 'main_negative_themes' with concise complete sentences mirroring the main positives and negatives.\n\n"
+        f"Category-Relevant Aspects to Analyze: {json.dumps(aspects_list, ensure_ascii=False)}\n\n"
         "<untrusted_review_data>\n"
         f"{json.dumps(reviews_payload, ensure_ascii=False, default=str)}\n"
         "</untrusted_review_data>\n\n"
@@ -219,4 +283,160 @@ def build_transcript_analysis_prompt(video_title: str, transcript_text: str) -> 
         f"{json.dumps({'transcript': transcript_text}, ensure_ascii=False)}\n"
         "</untrusted_transcript_data>\n\n"
         f"Return valid JSON strictly matching this schema:\n{json.dumps(VIDEO_TRANSCRIPT_SCHEMA)}"
+    )
+
+
+AI_PRODUCT_REVIEW_INSIGHTS_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "overall_opinion": {
+            "type": "string",
+            "description": "Short paragraph (2-3 complete natural sentences) summarizing this specific product's strengths and trade-offs.",
+        },
+        "positive_insights": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "3-4 complete, grammatically correct natural sentences describing product strengths.",
+        },
+        "negative_insights": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "2-3 complete, grammatically correct natural sentences describing notable limitations or trade-offs.",
+        },
+        "neutral_insights": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "2-3 complete, grammatically correct natural sentences noting objective buying considerations.",
+        },
+        "aspect_analyses": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "sentiment": {
+                        "type": "string",
+                        "enum": ["Positive", "Negative", "Mixed", "Neutral", "Not Mentioned"],
+                    },
+                    "explanation": {
+                        "type": "string",
+                        "description": "One or two complete natural sentences analyzing this aspect based on specs and model profile.",
+                    },
+                },
+                "required": ["name", "sentiment", "explanation"],
+            },
+        },
+        "overall_summary": {
+            "type": "object",
+            "properties": {
+                "overview": {"type": "string"},
+                "strengths": {"type": "string"},
+                "weaknesses": {"type": "string"},
+                "performance": {"type": "string"},
+                "build_quality": {"type": "string"},
+                "value_for_money": {"type": "string"},
+            },
+            "required": [
+                "overview",
+                "strengths",
+                "weaknesses",
+                "performance",
+                "build_quality",
+                "value_for_money",
+            ],
+        },
+        "final_verdict": {
+            "type": "string",
+            "description": "Short paragraph (2-3 complete natural sentences) advising who should consider this product and what to weigh.",
+        },
+    },
+    "required": [
+        "overall_opinion",
+        "positive_insights",
+        "negative_insights",
+        "neutral_insights",
+        "aspect_analyses",
+        "overall_summary",
+        "final_verdict",
+    ],
+}
+
+
+def build_ai_product_review_insights_prompt(
+    product_title: str,
+    brand: str,
+    category: str,
+    specs: Dict[str, Any],
+    price_inr: Optional[float] = None,
+    description: Optional[str] = None,
+    expected_aspects: Optional[List[str]] = None,
+) -> str:
+    """Create a Gemini prompt for category-aware, sentence-based AI-generated product insights (NOT fake reviews)."""
+    clean_specs = {
+        k: v
+        for k, v in (specs or {}).items()
+        if not str(k).startswith("_") and str(k).lower() not in ("variant_key", "provider", "source_store", "source_engine")
+    }
+    product_info: Dict[str, Any] = {
+        "title": product_title,
+        "brand": brand,
+        "category": category,
+        "verified_specs": clean_specs,
+    }
+    if description:
+        product_info["description"] = str(description)[:500]
+    if price_inr is not None and price_inr > 0:
+        product_info["current_lowest_price_inr"] = round(float(price_inr), 2)
+    aspects_list = expected_aspects or [
+        "Product Quality",
+        "Performance",
+        "Ease of Use",
+        "Durability",
+        "Value for Money",
+    ]
+
+    return (
+        "You are an objective product analyst for SMARTSHOP AI. "
+        "Generate natural, sentence-based, product-specific AI Product Insights for the EXACT product model below.\n\n"
+        "CRITICAL HONESTY & STYLE RULES:\n"
+        "- These are AI-Generated Product Insights based on specifications and product positioning — NOT genuine customer reviews.\n"
+        "- NEVER write as if quoting real customers ('Customers report...', 'Buyers say...', 'I bought this...'). "
+        "Use accurate analytical phrasing such as 'The <model> is positioned to offer...', 'Based on its specifications...', 'Prospective buyers should note...'.\n"
+        "- NEVER fabricate customer review counts, star ratings, store names, discounts, or unverified numeric benchmarks.\n"
+        "- Write EVERY field as complete, meaningful, grammatically correct sentences (NO single words, NO keyword lists, NO fragments).\n"
+        "- Analyze EVERY category-specific aspect listed in 'category_aspects_to_cover' inside 'aspect_analyses'.\n"
+        "- Tailor EVERY sentence specifically to this exact product title, brand, model, and category.\n"
+        "- Ensure 'overall_summary' explicitly covers: overview, strengths, weaknesses, performance, build_quality, and value_for_money.\n\n"
+        f"category_aspects_to_cover: {json.dumps(aspects_list, ensure_ascii=False)}\n\n"
+        f"Product Data (JSON):\n{json.dumps(product_info, ensure_ascii=False, default=str)}\n\n"
+        f"Return valid JSON strictly matching this schema:\n{json.dumps(AI_PRODUCT_REVIEW_INSIGHTS_SCHEMA)}"
+    )
+
+
+def build_spec_completion_prompt(
+    product_title: str,
+    brand: str,
+    category: str,
+    verified_specs: Dict[str, Any],
+    missing_fields: List[Dict[str, str]],
+) -> str:
+    """Create a strict Gemini prompt to fill only missing category-specific technical specifications."""
+    payload = {
+        "exact_product_title": product_title,
+        "brand": brand,
+        "category": category,
+        "already_verified_specs": verified_specs,
+        "missing_fields_to_complete": missing_fields,
+    }
+    return (
+        "You are a factual product specification specialist for SMARTSHOP AI.\n"
+        "Complete ONLY the missing technical specification fields listed below for the EXACT product model and variant.\n\n"
+        "STRICT ACCURACY RULES:\n"
+        "- NEVER mix specifications from a different generation, Pro/Max/Plus/Ultra tier, RAM/storage variant, or screen size.\n"
+        "- NEVER invent, guess, or estimate processor, RAM, storage, battery, dimensions, weight, or energy rating.\n"
+        "- If you are NOT confident about a specific field for this exact model and variant, set its value to exact string \"Not Available\".\n"
+        "- Do NOT include fields that are already listed in 'already_verified_specs'.\n"
+        "- Return a single flat JSON object mapping each missing field's 'key' directly to its concise string value.\n\n"
+        f"Input (JSON):\n{json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
+        "Return ONLY valid JSON: {\"field_key\": \"value or Not Available\", ...}"
     )

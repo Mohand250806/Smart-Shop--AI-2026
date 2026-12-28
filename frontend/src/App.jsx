@@ -9,6 +9,7 @@ import AssistantPage from './pages/AssistantPage';
 import ComparePage from './pages/ComparePage';
 import HomePage from './pages/HomePage';
 import LandingPage from './pages/LandingPage';
+import LoginPage from './pages/LoginPage';
 import NotificationsPage from './pages/NotificationsPage';
 import OffersPage from './pages/OffersPage';
 import PriceTrackerPage from './pages/PriceTrackerPage';
@@ -16,6 +17,7 @@ import ProductDetailPage from './pages/ProductDetailPage';
 import ProductsPage from './pages/ProductsPage';
 import ProfilePage from './pages/ProfilePage';
 import ReviewsPage from './pages/ReviewsPage';
+import SignUpPage from './pages/SignUpPage';
 import WishlistPage from './pages/WishlistPage';
 
 export default function App() {
@@ -39,6 +41,9 @@ export default function App() {
                   <Route path="/offers" element={<OffersPage />} />
                   <Route path="/reviews" element={<ReviewsPage />} />
                   <Route path="/notifications" element={<NotificationsPage />} />
+                  <Route path="/login" element={<LoginPage />} />
+                  <Route path="/signup" element={<SignUpPage />} />
+                  <Route path="/register" element={<Navigate to="/signup" replace />} />
                   <Route path="/profile" element={<ProfilePage />} />
                   <Route path="/about" element={<AboutPage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />

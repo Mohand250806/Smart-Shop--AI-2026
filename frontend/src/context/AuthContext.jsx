@@ -1,9 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
-  TOKEN_STORAGE_KEY,
+  clearStoredToken,
   fetchCurrentUser,
+  getStoredToken,
   loginUser,
+  logoutUser,
   registerUser,
+  setStoredToken,
   updateUserProfile,
 } from '../services/api';
 
@@ -11,10 +14,10 @@ const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem(TOKEN_STORAGE_KEY)));
+  const [loading, setLoading] = useState(() => Boolean(getStoredToken()));
 
   const refreshProfile = useCallback(async () => {
-    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+    const token = getStoredToken();
     if (!token) {
       setUser(null);
       setLoading(false);
@@ -26,7 +29,7 @@ export function AuthProvider({ children }) {
       setUser(profile);
       return profile;
     } catch {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
+      clearStoredToken();
       setUser(null);
       return null;
     } finally {
@@ -39,17 +42,28 @@ export function AuthProvider({ children }) {
   }, [refreshProfile]);
 
   const login = useCallback(async (credentials) => {
-    const result = await loginUser(credentials);
-    localStorage.setItem(TOKEN_STORAGE_KEY, result.access_token);
+    const rememberMe = Boolean(credentials.remember_me);
+    const result = await loginUser({
+      email: credentials.email,
+      password: credentials.password,
+      remember_me: rememberMe,
+    });
+    setStoredToken(result.access_token, rememberMe);
     setUser(result.user);
-    return result.user;
+    return {
+      user: result.user,
+      guest_data_transferred: result.guest_data_transferred || null,
+    };
   }, []);
 
   const register = useCallback(async (payload) => {
     const result = await registerUser(payload);
-    localStorage.setItem(TOKEN_STORAGE_KEY, result.access_token);
+    setStoredToken(result.access_token, true);
     setUser(result.user);
-    return result.user;
+    return {
+      user: result.user,
+      guest_data_transferred: result.guest_data_transferred || null,
+    };
   }, []);
 
   const updateProfile = useCallback(async (payload) => {
@@ -58,8 +72,13 @@ export function AuthProvider({ children }) {
     return updated;
   }, []);
 
-  const logout = useCallback(() => {
-    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  const logout = useCallback(async () => {
+    try {
+      await logoutUser();
+    } catch {
+      // Clear local session even if server logout call fails
+    }
+    clearStoredToken();
     setUser(null);
   }, []);
 

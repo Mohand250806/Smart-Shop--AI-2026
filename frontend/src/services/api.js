@@ -16,8 +16,28 @@ export const API_BASE_URL = resolveApiBaseUrl();
 
 export const TOKEN_STORAGE_KEY = 'smart_shop_token';
 
+export function getStoredToken() {
+  return localStorage.getItem(TOKEN_STORAGE_KEY) || sessionStorage.getItem(TOKEN_STORAGE_KEY);
+}
+
+export function setStoredToken(token, rememberMe = true) {
+  localStorage.removeItem(TOKEN_STORAGE_KEY);
+  sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  if (!token) return;
+  if (rememberMe) {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } else {
+    sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+  }
+}
+
+export function clearStoredToken() {
+  localStorage.removeItem(TOKEN_STORAGE_KEY);
+  sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+}
+
 export async function apiRequest(path, options = {}) {
-  const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+  const token = getStoredToken();
   const headers = {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -32,7 +52,15 @@ export async function apiRequest(path, options = {}) {
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const error = new Error(data.detail || data.message || `Request failed (${response.status})`);
+    let message = `Request failed (${response.status})`;
+    if (typeof data.detail === 'string') {
+      message = data.detail;
+    } else if (Array.isArray(data.detail) && data.detail.length > 0) {
+      message = data.detail.map((e) => e?.msg || String(e)).join(' ');
+    } else if (data.message) {
+      message = data.message;
+    }
+    const error = new Error(message);
     error.status = response.status;
     throw error;
   }
@@ -64,6 +92,10 @@ export function loginUser(payload) {
   return apiRequest('/auth/login', { method: 'POST', body: JSON.stringify(payload) });
 }
 
+export function logoutUser() {
+  return apiRequest('/auth/logout', { method: 'POST' });
+}
+
 export function fetchCurrentUser() {
   return apiRequest('/auth/me');
 }
@@ -87,6 +119,17 @@ export function fetchProductProviders() {
 
 export function fetchStoreComparison(productId, refresh = false) {
   return apiRequest(`/products/${productId}/prices${refresh ? '?refresh=true' : ''}`);
+}
+
+export function fetchProductSpecifications(productId) {
+  return apiRequest(`/products/${productId}/specifications`);
+}
+
+export function completeProductSpecifications(productId, payload = {}) {
+  return apiRequest(`/products/${productId}/specifications/complete`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export function compareProducts(ids = []) {
@@ -133,7 +176,7 @@ export async function streamCopilotChat({
   onError,
   signal,
 }) {
-  const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+  const token = getStoredToken();
   const headers = {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -303,6 +346,13 @@ export function fetchProductReviews(productId, params = {}) {
 
 export function analyzeProductReviews(productId, payload = {}) {
   return apiRequest(`/products/${productId}/analyze-reviews`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function generateAIProductReviewInsights(productId, payload = {}) {
+  return apiRequest(`/products/${productId}/ai-review-insights`, {
     method: 'POST',
     body: JSON.stringify(payload),
   });

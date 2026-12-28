@@ -159,6 +159,13 @@ def _summarize_product(product: Product) -> ProductSummaryResponse:
     highest = highest_pair[0] if highest_pair else None
     lowest_store_name = lowest_pair[1] if lowest_pair else None
 
+    raw_specs = product.specs_json or {}
+    clean_specs = (
+        {k: v for k, v in raw_specs.items() if not str(k).startswith("_")}
+        if isinstance(raw_specs, dict)
+        else {}
+    )
+
     return ProductSummaryResponse(
         id=product.id,
         external_id=product.external_id,
@@ -169,7 +176,7 @@ def _summarize_product(product: Product) -> ProductSummaryResponse:
         category=product.category,
         description=product.description,
         image_url=product.image_url,
-        specs_json=product.specs_json or {},
+        specs_json=clean_specs,
         rating=product.rating,
         review_count=product.review_count,
         is_reference_seed=product.is_reference_seed,
@@ -661,7 +668,7 @@ def compare_products_by_ids(db: Session, product_ids: List[int]) -> MultiProduct
     spec_keys: List[str] = []
     for d in details:
         for k in (d.specs_json or {}).keys():
-            if k not in spec_keys:
+            if not str(k).startswith("_") and k not in spec_keys:
                 spec_keys.append(k)
 
     priced = [d for d in details if d.lowest_price is not None]
